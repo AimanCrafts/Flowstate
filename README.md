@@ -42,7 +42,7 @@ Validation errors: nothing runs, and each error links to its field.
 
 ## Live demo and setup
 
-Live demo: not deployed yet. `vercel.json` is ready for Vercel.
+Live demo: https://aimancrafts.github.io/Flowstate/ (deployed via GitHub Pages; `vercel.json` is also included for Vercel).
 
 Requires Node.js 20.19+ or 22.12+.
 
