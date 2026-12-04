@@ -1,211 +1,295 @@
-import { useEffect, useReducer, useState } from 'react';
-import { AlertCircle, ShieldCheck, Workflow } from 'lucide-react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { AlertTriangle, Workflow } from 'lucide-react';
 import Builder from './components/Builder.jsx';
 import { ExportModal, ImportModal } from './components/JsonModal.jsx';
 import RunPanel from './components/RunPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
-import { createInitialState, workflowReducer } from './state/workflowReducer.js';
-import { loadWorkflows } from './storage.js';
+import Toast from './components/Toast.jsx';
+import { createBlankWorkflow, instantiateTemplate } from './data/templates.js';
+import { ACTION_META } from './engine/actions.js';
+import { createId } from './ids.js';
+import {
+  createInitialState,
+  isDirty,
+  isRunStale,
+  isSaved,
+  selectErrors,
+  workflowReducer,
+} from './state/workflowReducer.js';
+import {
+  STORAGE_KEY,
+  loadLastOpenedId,
+  loadWorkflows,
+  saveLastOpenedId,
+  saveWorkflows,
+} from './storage.js';
+
+const WORKFLOW_ERROR_TARGETS = Object.freeze({
+  name: 'wf-name',
+  description: 'wf-description',
+  triggerType: 'trigger-manual',
+  steps: 'add-step-format_title',
+});
+
+const SECTIONS = [
+  ['workflows-panel', 'Workflows'],
+  ['builder-panel', 'Build'],
+  ['run-panel', 'Run'],
+];
+
+function errorTarget(error) {
+  if (error.scope === 'step') {
+    return error.field === 'actionType'
+      ? `step-card-${error.stepId}`
+      : `step-${error.stepId}-${error.field}`;
+  }
+  if (error.scope === 'input') return `sample-${error.field}`;
+  return Object.hasOwn(WORKFLOW_ERROR_TARGETS, error.field)
+    ? WORKFLOW_ERROR_TARGETS[error.field]
+    : null;
+}
+
+function focusLater(id, block = 'center') {
+  requestAnimationFrame(() => {
+    const element = document.getElementById(id);
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    element.scrollIntoView({ block, behavior: reduceMotion ? 'auto' : 'smooth' });
+  });
+}
+
+const isStackedLayout = () => window.matchMedia('(max-width: 1023px)').matches;
+
+function initState() {
+  return createInitialState(loadWorkflows(), createBlankWorkflow(), loadLastOpenedId());
+}
 
 export default function App() {
-  const [state, dispatch] = useReducer(workflowReducer, null, () =>
-    createInitialState(loadWorkflows())
-  );
+  const [state, dispatch] = useReducer(workflowReducer, undefined, initState);
+  const [modal, setModal] = useState(null);
+  const initialSaved = useRef(state.savedWorkflows);
+  const syncedSaved = useRef(null);
 
-  const [showExportModal, setShowExportModal] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
-
-  const {
-    savedWorkflows,
-    storageWarning,
-    draftWorkflow,
-    sampleInput,
-    builderErrors,
-    runErrors,
-    lastRunResult,
-    isResultStale,
-    simulatedTasks,
-    notice,
-  } = state;
+  const { draft, savedWorkflows } = state;
+  const dirty = isDirty(state);
+  const saved = isSaved(state);
+  const errors = selectErrors(state);
 
   useEffect(() => {
-    if (!notice || notice.canUndoDelete) return undefined;
-    const timer = setTimeout(() => dispatch({ type: 'DISMISS_NOTICE' }), 4000);
-    return () => clearTimeout(timer);
-  }, [notice]);
+    if (savedWorkflows === initialSaved.current || savedWorkflows === syncedSaved.current) return;
+    const { error } = saveWorkflows(savedWorkflows);
+    dispatch({ type: 'STORAGE_RESULT', error });
+  }, [savedWorkflows]);
 
-  // Keyboard shortcuts: Ctrl/Cmd+S to save, Ctrl/Cmd+Enter to run
   useEffect(() => {
-    const onKeyDown = (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key.toLowerCase() === 's') {
-        e.preventDefault();
+    if (saved) saveLastOpenedId(draft.id);
+  }, [saved, draft.id]);
+
+  useEffect(() => {
+    const onStorage = (event) => {
+      if (event.key !== null && event.key !== STORAGE_KEY) return;
+      const { workflows, warning } = loadWorkflows();
+      if (warning) return;
+      syncedSaved.current = workflows;
+      dispatch({ type: 'SYNC_SAVED', workflows });
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const run = useCallback(() => dispatch({ type: 'RUN_WORKFLOW', runId: createId('run') }), []);
+  const dismissNotice = useCallback(() => dispatch({ type: 'DISMISS_NOTICE' }), []);
+
+  useEffect(() => {
+    if (modal) return undefined;
+    const onKeyDown = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.repeat)
+        return;
+      if (event.key === 's' || event.key === 'S') {
+        event.preventDefault();
         dispatch({ type: 'SAVE_WORKFLOW' });
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        dispatch({ type: 'RUN_WORKFLOW' });
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        run();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [modal, run]);
 
-  const savedMatch = savedWorkflows.find((wf) => wf.id === draftWorkflow.id);
-  const isSavedInStorage = Boolean(savedMatch);
-  const hasUnsavedChanges = savedMatch
-    ? JSON.stringify(savedMatch) !== JSON.stringify(draftWorkflow)
-    : draftWorkflow.name.trim() !== '' ||
-      draftWorkflow.description.trim() !== '' ||
-      draftWorkflow.steps.length > 0;
+  const confirmDiscard = () =>
+    !dirty || window.confirm('Discard your unsaved changes to this workflow?');
 
-  const handleFocusStep = (stepId, field) => {
-    const targetInput = document.getElementById(`step-${stepId}-${field}`);
-    const targetCard = document.getElementById(`step-card-${stepId}`);
-    if (targetCard && typeof targetCard.scrollIntoView === 'function') {
-      targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const revealBuilder = () => {
+    if (isStackedLayout()) focusLater('builder-panel', 'start');
+  };
+
+  const openWorkflow = (workflowId) => {
+    if (workflowId !== draft.id || dirty) {
+      if (!confirmDiscard()) return;
+      dispatch({ type: 'SELECT_WORKFLOW', workflowId });
     }
-    if (targetInput && typeof targetInput.focus === 'function') {
-      targetInput.focus();
-    }
+    revealBuilder();
+  };
+
+  const newWorkflow = () => {
+    if (!confirmDiscard()) return;
+    dispatch({ type: 'NEW_WORKFLOW', workflow: createBlankWorkflow() });
+    focusLater('wf-name');
+  };
+
+  const loadTemplate = (template) => {
+    if (!confirmDiscard()) return;
+    dispatch({ type: 'LOAD_TEMPLATE', template, workflow: instantiateTemplate(template) });
+    revealBuilder();
+  };
+
+  const importWorkflow = (workflow) => {
+    if (!confirmDiscard()) return;
+    dispatch({ type: 'IMPORT_WORKFLOW', workflow });
+    setModal(null);
+    revealBuilder();
+  };
+
+  const deleteWorkflow = (workflowId) =>
+    dispatch({ type: 'DELETE_WORKFLOW', workflowId, fallback: createBlankWorkflow() });
+
+  const addStep = (actionType) => {
+    const stepId = createId('step');
+    dispatch({ type: 'ADD_STEP', actionType, stepId });
+    focusLater(`step-${stepId}-${ACTION_META[actionType].primaryField}`, 'nearest');
+  };
+
+  const moveStep = (stepId, direction) => {
+    const index = draft.steps.findIndex((step) => step.id === stepId);
+    const target = index + direction;
+    if (index === -1 || target < 0 || target >= draft.steps.length) return;
+    dispatch({ type: 'MOVE_STEP', stepId, direction });
+    const atTop = target === 0;
+    const atBottom = target === draft.steps.length - 1;
+    const button = direction < 0 ? (atTop ? 'down' : 'up') : atBottom ? 'up' : 'down';
+    focusLater(`step-${stepId}-move-${button}`, 'nearest');
+  };
+
+  const removeStep = (stepId) => {
+    const index = draft.steps.findIndex((step) => step.id === stepId);
+    const remaining = draft.steps.filter((step) => step.id !== stepId);
+    dispatch({ type: 'REMOVE_STEP', stepId });
+    const neighbor = remaining[Math.min(index, remaining.length - 1)];
+    focusLater(neighbor ? `step-card-${neighbor.id}` : 'add-step-format_title', 'nearest');
+  };
+
+  const runExample = (example) => {
+    dispatch({ type: 'UPDATE_SAMPLE_INPUT', patch: example });
+    run();
+  };
+
+  const focusError = (error) => {
+    const target = errorTarget(error);
+    if (target) focusLater(target);
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-dvh">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
-              <Workflow className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-slate-900">FlowState</h1>
-              <p className="text-xs text-slate-500">
-                Lightweight browser workflow builder — connect triggers and actions without code
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="hidden text-[11px] text-slate-400 sm:inline">
-              Shortcuts: <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">Ctrl+S</kbd>{' '}
-              save •{' '}
-              <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">Ctrl+Enter</kbd>{' '}
-              run
-            </span>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              Sandboxed actions • Local storage only
-            </div>
-          </div>
+        <div className="mx-auto flex max-w-[1440px] items-center gap-2.5 px-4 py-3 sm:px-6">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
+            <Workflow className="h-4.5 w-4.5" aria-hidden="true" />
+          </span>
+          <h1 className="text-base font-bold tracking-tight text-slate-900">FlowState</h1>
+          <span className="text-sm text-slate-600">Workflow builder</span>
         </div>
-
-        {/* Mobile quick-jump navigation (stacked layout preserved) */}
-        <nav
-          aria-label="Quick section jump"
-          className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-xs font-medium lg:hidden"
-        >
-          <a
-            href="#sidebar-panel"
-            className="rounded-lg bg-white px-2.5 py-1 text-slate-700 ring-1 ring-slate-200"
-          >
-            1. Workflows
-          </a>
-          <a
-            href="#builder-panel"
-            className="rounded-lg bg-white px-2.5 py-1 text-slate-700 ring-1 ring-slate-200"
-          >
-            2. Builder
-          </a>
-          <a
-            href="#run-panel"
-            className="rounded-lg bg-white px-2.5 py-1 text-slate-700 ring-1 ring-slate-200"
-          >
-            3. Test &amp; Run
-          </a>
-        </nav>
       </header>
 
-      {storageWarning && (
+      <nav
+        aria-label="Sections"
+        className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur lg:hidden"
+      >
+        <ul className="mx-auto flex max-w-[1440px] gap-1 px-4 py-2 text-xs font-medium sm:px-6">
+          {SECTIONS.map(([id, label]) => (
+            <li key={id}>
+              <a
+                href={`#${id}`}
+                className="block rounded-md px-2.5 py-1.5 text-slate-700 hover:bg-slate-100"
+              >
+                {label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      {state.storageWarning && (
         <div className="mx-auto max-w-[1440px] px-4 pt-4 sm:px-6">
-          <div
+          <p
             role="alert"
-            className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
+            className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-            {storageWarning}
-          </div>
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            {state.storageWarning}
+          </p>
         </div>
       )}
 
-      <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)_410px]">
-          <Sidebar
-            workflows={savedWorkflows}
-            activeWorkflowId={draftWorkflow.id}
-            onSelectWorkflow={(workflowId) =>
-              dispatch({ type: 'SELECT_WORKFLOW', workflowId })
-            }
-            onNewWorkflow={() => dispatch({ type: 'NEW_WORKFLOW' })}
-            onLoadTemplate={(template) => dispatch({ type: 'LOAD_TEMPLATE', template })}
-            onDeleteWorkflow={(workflowId) =>
-              dispatch({ type: 'DELETE_WORKFLOW', workflowId })
-            }
-            onOpenImport={() => setShowImportModal(true)}
-          />
-
-          <Builder
-            workflow={draftWorkflow}
-            isSavedInStorage={isSavedInStorage}
-            hasUnsavedChanges={hasUnsavedChanges}
-            notice={notice}
-            errors={builderErrors}
-            onChangeWorkflow={(patch) => dispatch({ type: 'UPDATE_WORKFLOW', patch })}
-            onAddStep={(actionType) => dispatch({ type: 'ADD_STEP', actionType })}
-            onUpdateStepConfig={(stepId, patch) =>
-              dispatch({ type: 'UPDATE_STEP_CONFIG', stepId, patch })
-            }
-            onMoveStep={(index, direction) =>
-              dispatch({ type: 'MOVE_STEP', index, direction })
-            }
-            onRemoveStep={(stepId) => dispatch({ type: 'REMOVE_STEP', stepId })}
-            onSave={() => dispatch({ type: 'SAVE_WORKFLOW' })}
-            onDelete={() =>
-              dispatch({ type: 'DELETE_WORKFLOW', workflowId: draftWorkflow.id })
-            }
-            onUndoDelete={() => dispatch({ type: 'UNDO_DELETE' })}
-            onDismissNotice={() => dispatch({ type: 'DISMISS_NOTICE' })}
-            onOpenExport={() => setShowExportModal(true)}
-          />
-
-          <RunPanel
-            workflow={draftWorkflow}
-            sampleInput={sampleInput}
-            onChangeSampleInput={(patch) =>
-              dispatch({ type: 'UPDATE_SAMPLE_INPUT', patch })
-            }
-            onRun={() => dispatch({ type: 'RUN_WORKFLOW' })}
-            validationErrors={runErrors}
-            lastRunResult={lastRunResult}
-            isResultStale={isResultStale}
-            simulatedTasks={simulatedTasks}
-            onToggleTask={(index) => dispatch({ type: 'TOGGLE_TASK', index })}
-            onFocusStep={handleFocusStep}
-          />
-        </div>
+      <main className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[210px_minmax(0,1fr)_320px] xl:grid-cols-[250px_minmax(0,1fr)_380px]">
+        <Sidebar
+          workflows={savedWorkflows}
+          activeId={draft.id}
+          onSelect={openWorkflow}
+          onNew={newWorkflow}
+          onLoadTemplate={loadTemplate}
+          onDelete={deleteWorkflow}
+          onImport={() => setModal('import')}
+        />
+        <Builder
+          workflow={draft}
+          saved={saved}
+          dirty={dirty}
+          errors={errors.filter((error) => error.scope !== 'input')}
+          onChange={(patch) => dispatch({ type: 'UPDATE_WORKFLOW', patch })}
+          onAddStep={addStep}
+          onUpdateStep={(stepId, patch) => dispatch({ type: 'UPDATE_STEP_CONFIG', stepId, patch })}
+          onMoveStep={moveStep}
+          onRemoveStep={removeStep}
+          onSave={() => dispatch({ type: 'SAVE_WORKFLOW' })}
+          onDelete={() => deleteWorkflow(draft.id)}
+          onExport={() => setModal('export')}
+        />
+        <RunPanel
+          workflow={draft}
+          sampleInput={state.sampleInput}
+          errors={state.validation === 'run' ? errors : []}
+          lastRun={state.lastRun}
+          stale={isRunStale(state)}
+          tasks={state.tasks}
+          onChangeInput={(patch) => dispatch({ type: 'UPDATE_SAMPLE_INPUT', patch })}
+          onRun={run}
+          onRunExample={runExample}
+          onToggleTask={(index) => dispatch({ type: 'TOGGLE_TASK', index })}
+          onFocusError={focusError}
+        />
       </main>
 
-      {showExportModal && (
-        <ExportModal workflow={draftWorkflow} onClose={() => setShowExportModal(false)} />
-      )}
+      <Toast
+        notice={state.notice}
+        onUndo={() => dispatch({ type: 'UNDO_DELETE' })}
+        onDismiss={dismissNotice}
+      />
 
-      {showImportModal && (
-        <ImportModal
-          onImport={(workflow) => {
-            dispatch({ type: 'IMPORT_WORKFLOW', workflow });
-            setShowImportModal(false);
-          }}
-          onClose={() => setShowImportModal(false)}
-        />
+      {modal === 'export' && <ExportModal workflow={draft} onClose={() => setModal(null)} />}
+      {modal === 'import' && (
+        <ImportModal onImport={importWorkflow} onClose={() => setModal(null)} />
       )}
     </div>
   );

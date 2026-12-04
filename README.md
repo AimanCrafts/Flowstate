@@ -1,136 +1,127 @@
-# FlowState — The Workflow Builder
+# FlowState
 
-> **Glitch the Forkship 5-Hour Online Hackathon — Problem 15**  
-> *Automate the boring stuff. Connect simple triggers and actions into repeatable workflows people can understand and run.*
+A browser-based workflow builder. Connect a trigger to a few simple actions, run the workflow on sample input, and inspect every step and error.
 
----
+Glitch the Forkship hackathon, Problem 15: FlowState, The Workflow Builder.
 
-## Brief Solution Overview
+## Problem and solution
 
-**FlowState** is a browser-based, form-driven workflow automation builder. Users name a workflow, select a trigger (`Manual run` or `New sample record`), chain safe built-in actions (`Format title`, `Create task`, `Show notification`, and `Condition`), run the workflow against sample input, and inspect step-by-step inputs, outputs, and errors. All execution runs locally in the browser using deterministic built-in actions, and workflows persist via `localStorage` or JSON import/export.
+People repeat small digital tasks, such as cleaning up note titles or turning notes into reminders. Most automation tools need an account, API keys and setup before you can try anything.
 
----
-
-## Problem & Solution
-
-**The Problem:** Students, creators, and small teams repeat small digital tasks—such as cleaning up note titles, creating reminders, or filtering records—yet existing automation tools often require accounts, API keys, and complex setup.
-
-**The Solution:** FlowState offers a clean, accessible three-column workspace with zero backend or login friction:
-1. **Workflows & Templates (Left Sidebar):** Create new workflows, manage locally saved workflows (with undo-on-delete), load ready-made templates (`Note to task` and `Urgent filter`), or import a `.json` workflow.
-2. **Workflow Builder (Center):** Define workflow name, description, enabled/paused state, trigger card, and a connected pipeline of ordered action cards with up/down reordering, click-to-insert `{{title}}` / `{{body}}` pills, and inline validation.
-3. **Test & Run (Right Panel):** Enter sample input (or use 1-click quick-fill examples), run the workflow on an isolated copy of the context, view simulated tasks and notifications, and inspect human-readable before/after summaries alongside full step input/output snapshots.
-
----
+FlowState runs entirely in the browser. You name a workflow, pick a trigger, chain built-in actions, and press Run. The run log shows what each step received, what it produced, and why it failed, stopped or was skipped.
 
 ## Features
 
-- **Workflow Management:** Create, edit, save, reload, and delete workflows (up to 50) persisted in `localStorage`, with graceful recovery if storage is unavailable or corrupted.
-- **Two Trigger Types:**
-  - `Manual run` — accepts a single text `title` input.
-  - `New sample record` — accepts editable `title` and `body` fields.
-- **Four Built-in Sandboxed Actions:**
-  - **Format title (`format_title`):** Always trims whitespace, then applies `trim`, `uppercase`, or `titlecase`. Fails clearly if the input title is empty.
-  - **Create task (`create_task`):** Adds `{ name, done: false }` to simulated session tasks; supports `{{title}}` and `{{body}}` placeholders.
-  - **Show notification (`notify`):** Adds a simulated notification message; supports `{{title}}` and `{{body}}` placeholders.
-  - **Condition (`condition`):** Performs a case-insensitive substring check on `title` or `body`. When false, marks the run `Stopped` and skips all remaining steps.
-- **Clear Validation & Error Reporting:** Validates workflow name, trigger, steps, action configs, length/capacity limits, and allowed placeholders (`{{title}}`, `{{body}}`) before execution, naming the exact step and field (with click-to-focus).
-- **Step Reordering:** Move steps up and down with automatic order reindexing.
-- **Ready-Made Templates:** **Note to task** and **Urgent filter**.
-- **JSON Import & Export:** Export any workflow to `.json` (or copy to clipboard) and import JSON workflows (up to 100 KB) with strict schema validation that preserves existing saved workflows if malformed JSON is provided.
+- **Workflows:** create, edit, save, delete (with undo), and reload from `localStorage`.
+- **Triggers:** _Manual run_ (one text input, used as `{{title}}`) and _New sample record_ (title and body).
+- **Actions:**
+  - _Format title_: trims, then applies Trim only, UPPERCASE or Title Case. Fails if the title is empty.
+  - _Create task_: adds `{ name, done: false }` to the task list. Supports `{{title}}` and `{{body}}`.
+  - _Show notification_: adds and shows a message. Supports `{{title}}` and `{{body}}`.
+  - _Condition_: continues only if the title or body contains some text (case-insensitive). Otherwise the run stops and later steps are skipped.
+- **Validation before running:** a missing name, no steps, a blank required field or an unknown placeholder is listed by step and field, and nothing runs. Each error links to its field and clears as soon as it is fixed.
+- **Run log:** one card per step with status (icon and text), message, title before and after, and the full input and output.
+- **Step reordering** with up and down buttons.
+- **Templates:** _Note to task_ and _Urgent filter_.
+- **JSON import and export**, with strict checks on imported files.
+- **Shortcuts:** Ctrl+S saves, Ctrl+Enter runs.
 
----
+### Screenshots
 
-## Live Demo & Local Setup
+A successful run of the _Note to task_ template:
 
-> **Deployment status:** Not deployed yet — run locally using the commands below. (`vercel.json` is pre-configured with strict CSP, `X-Content-Type-Options`, and `Referrer-Policy` security headers for deployment.)
+![Note to task run with three passed steps](docs/screenshots/run-success.png)
 
-### Prerequisites
-- Node.js 18+ and npm
+_Urgent filter_ with "weekly report": the condition stops the run and the later steps are skipped.
 
-### Run Locally
+![Urgent filter run stopped at the condition](docs/screenshots/run-stopped.png)
+
+Validation errors: nothing runs, and each error links to its field.
+
+![Validation errors listed by step and field](docs/screenshots/validation-errors.png)
+
+## Live demo and setup
+
+Live demo: not deployed yet. `vercel.json` is ready for Vercel.
+
+Requires Node.js 20.19+ or 22.12+.
+
 ```bash
 npm install
 npm run dev
 ```
 
-### Run Acceptance Tests, Security Audit & Production Build
-```bash
-npm test
-npm run build
-npm run preview
-npm audit
-```
+Other scripts:
 
----
+| Command                | What it does                                 |
+| ---------------------- | -------------------------------------------- |
+| `npm test`             | Vitest: acceptance, security and state tests |
+| `npm run lint`         | ESLint                                       |
+| `npm run format:check` | Prettier                                     |
+| `npm run build`        | Production build in `dist/`                  |
+| `npm run preview`      | Serve the production build                   |
+| `npm run check`        | Lint, format check, tests and build          |
 
-## Architecture & Data Model
+## Architecture
+
+React 18, Vite, Tailwind CSS 4 and plain JavaScript. State lives in a single `useReducer`. There is no backend.
 
 ```text
 src/
-  App.jsx                  # Root layout, keyboard shortcuts (Ctrl+S / Ctrl+Enter), useReducer state
-  limits.js                # Safety & resource caps (50 workflows, 20 steps, 5,000 chars, 100 KB)
-  storage.js               # Safe localStorage persistence and strict JSON import/export
-  state/
-    workflowReducer.js     # Pure React useReducer state transitions & undo-delete support
-  data/
-    templates.js           # Ready-made templates ("Note to task", "Urgent filter")
+  App.jsx                 Layout, persistence, shortcuts, focus handling
   engine/
-    actions.js             # Sandboxed actions (own-property lookup, single-pass interpolation)
-    validate.js            # Hand-written workflow, step, input, and limit validation
-    run.js                 # Pure step-by-step execution engine with isolated context snapshots
-  components/
-    Sidebar.jsx            # Saved workflows list, templates, JSON import trigger, privacy notice
-    Builder.jsx            # Workflow metadata, trigger card, connected step cards, add-step menu
-    StepCard.jsx           # Action configuration form, placeholder insertion pills, inline errors
-    RunPanel.jsx           # Sample input, quick-fill chips, run status, simulated outputs, step logs
-    JsonModal.jsx          # Export and import workflow JSON dialogs
-tests/
-  flowstate.test.js        # Vitest suite covering acceptance, security, limits, and reducer flows
-vercel.json                # Security headers (CSP, nosniff, no-referrer)
+    actions.js            The four built-in actions
+    validate.js           Pre-run and pre-save validation
+    run.js                Runs steps in order on a copy of the input
+  state/workflowReducer.js  Reducer and selectors (no side effects)
+  storage.js              localStorage load/save, JSON import/export
+  data/templates.js       Ready-made templates
+  components/             Sidebar, Builder, StepCard, RunPanel, JsonModal, Toast
+tests/flowstate.test.js   Vitest suite
+vercel.json               Security headers
 ```
 
-### Core Data Shapes
-- **Workflow:** `{ id, name, description, triggerType: "manual" | "sample_record", enabled, steps }`
-- **Step:** `{ id, workflowId, order, actionType, config }`
-- **Run:** `{ id, workflowId, input, status: "success" | "failed" | "stopped", logs }`
-- **Log:** `{ stepId, actionType, status: "passed" | "failed" | "skipped", input, output, message }`
-- **Context:** `{ title, body, tasks, notifications }`
+The engine, validation and reducer are plain functions with no DOM access, so they are tested directly. `localStorage` is written by one effect in `App.jsx`, and only when the saved list changes (Save, Delete, Undo, Import), never on keystrokes.
 
----
+### Data model
 
-## Safety & Privacy
+```text
+Workflow { id, name, description, triggerType: "manual" | "sample_record", enabled, steps: Step[] }
+Step     { id, workflowId, order, actionType, config }
+Run      { id, workflowId, input, status: "success" | "failed" | "stopped", logs: Log[] }
+Log      { stepId, actionType, status: "passed" | "failed" | "skipped", input, output, message }
+Context  { title, body, tasks: [], notifications: [] }
+```
 
-- **No arbitrary code execution:** Actions are looked up via `Object.hasOwn(...)` in a fixed built-in map. Never uses `eval`, `new Function`, or user-supplied code.
-- **No HTML injection:** All user-supplied text and execution outputs are rendered as plain text via React, never injected via `dangerouslySetInnerHTML`.
-- **Single-pass placeholders:** Only `{{title}}` and `{{body}}` are substituted, in a single pass, so substituted content is never re-evaluated.
-- **Untrusted JSON & limits:** Imported and stored JSON is validated for shape/types and copies only known fields; enforces caps of 50 saved workflows, 20 steps per workflow, 5,000 characters per input, and 100 KB per JSON import.
-- **No credentials or backend:** Zero API keys, analytics, or external requests. `localStorage` is unencrypted—do not enter passwords or personal secrets.
+## Safety
 
----
+- **No code execution.** Actions come from a fixed list and are looked up with an own-property check. There is no `eval`, `new Function` or user-supplied code.
+- **No HTML injection.** All user text is rendered as React text; `dangerouslySetInnerHTML` is never used.
+- **Untrusted data is checked.** Imported and stored JSON is validated for shape and types, and only known fields are copied.
+- **Limits:** 50 saved workflows, 20 steps per workflow, 5,000 characters per text field or input, and 100 KB per import. Going over a limit shows a message.
+- **Placeholders:** only `{{title}}` and `{{body}}` are replaced, in a single pass.
+- **No credentials or tracking.** No API keys, analytics or network requests. `localStorage` is not encrypted, and the app tells users not to enter passwords or personal data.
+- **Headers:** `vercel.json` sets the Content-Security-Policy, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- **CI:** `npm audit`, lint, format check, tests and build run on every push.
 
-## AI Tools Used
+## AI tools used
 
-- Built with AI coding assistance (Gemini / Antigravity) for React UI/UX design, pure engine/validation/reducer implementation, security hardening, test authoring, and documentation.
+Built with AI coding assistants: Gemini in Antigravity for the first version, and Claude Code for the UX redesign, bug fixes, tests and review.
 
----
+## Limitations and simulated features
 
-## Limitations & Simulated Features
+- **Tasks and notifications are simulated.** They exist only inside the app for the current run. Nothing is sent to a task manager or to system notifications.
+- **Triggers are simulated.** _Manual run_ and _New sample record_ both run when you press Run. There are no background, scheduled or webhook triggers.
+- **Enabled/Paused is a saved label only.** It is stored and shown in the list, but because nothing runs automatically it does not block test runs.
+- **Storage is per browser.** Workflows are not synced between devices. Use Export to back them up.
 
-- **Simulated Actions:** Tasks created by `Create task` and alerts from `Show notification` exist only inside the app's in-memory run state and are not connected to external task managers or OS notifications.
-- **Browser-Local Persistence:** Saved workflows live in the current browser's unencrypted `localStorage` and do not sync across devices (use **Export JSON** to back up or share workflows).
-- **On-Demand Execution:** Workflows execute when triggered manually in the **Test & Run** panel; background scheduling or webhook triggers are not included in this MVP.
+## Next steps
 
----
-
-## Next Steps
-
-- Add more triggers (interval simulation, sample webhook JSON payload) and actions.
-- Support conditional `if / else` branching paths.
-- Add an optional visual node canvas alongside the form-based builder.
-- Connect optional external integrations with explicit user consent and server-side validation.
-
----
+- More triggers and actions, such as a scheduled trigger or a "replace text" action.
+- If/else branches.
+- An optional visual canvas next to the form builder.
+- Real integrations, with user consent and server-side validation.
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).

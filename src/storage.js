@@ -1,336 +1,319 @@
-import { ACTION_META, FORMAT_MODES, hasActionMeta } from './engine/actions.js';
-import { VALID_TRIGGERS } from './engine/validate.js';
-import { MAX_IMPORT_BYTES, MAX_INPUT_LENGTH, MAX_STEPS, MAX_WORKFLOWS } from './limits.js';
+import { ACTION_META, FORMAT_MODE_VALUES, isKnownAction } from './engine/actions.js';
+import { sortSteps, VALID_TRIGGERS } from './engine/validate.js';
+import { createId } from './ids.js';
+import {
+  MAX_IMPORT_BYTES,
+  MAX_INPUT_LENGTH,
+  MAX_STEPS,
+  MAX_WORKFLOWS,
+  formatCount,
+} from './limits.js';
 
-const STORAGE_KEY = 'flowstate.workflows.v1';
-const VALID_FORMAT_MODES = new Set(FORMAT_MODES.map((m) => m.value));
+export const STORAGE_KEY = 'flowstate.workflows.v1';
+export const LAST_OPENED_KEY = 'flowstate.lastOpened.v1';
+export const EXPORT_SCHEMA = 'flowstate.workflow.v1';
 
-function makeId(prefix) {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}_${crypto.randomUUID()}`;
-  }
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+const SAFE_ID = /^[\w-]{1,128}$/;
+const LIMIT = formatCount(MAX_INPUT_LENGTH);
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const clampText = (value) => (typeof value === 'string' ? value.slice(0, MAX_INPUT_LENGTH) : '');
+
+function describe(value) {
+  if (typeof value === 'string') return JSON.stringify(value.slice(0, 40));
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'a list';
+  return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
 }
 
-function clampString(value, fallback = '') {
-  if (typeof value !== 'string') return fallback;
-  return value.slice(0, MAX_INPUT_LENGTH);
+function uniqueId(value, prefix, seen) {
+  const id =
+    typeof value === 'string' && SAFE_ID.test(value) && !seen.has(value) ? value : createId(prefix);
+  seen.add(id);
+  return id;
 }
 
-/**
- * Copies ONLY known, type-checked config properties for a given actionType.
- * Prevents untrusted JSON fields or prototype keys from entering app state.
- */
 export function sanitizeStepConfig(actionType, rawConfig) {
-  const cfg = rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
-
-  if (actionType === 'format_title') {
-    return {
-      mode: VALID_FORMAT_MODES.has(cfg.mode) ? cfg.mode : 'titlecase',
-    };
+  const config = isPlainObject(rawConfig) ? rawConfig : {};
+  switch (actionType) {
+    case 'format_title':
+      return { mode: FORMAT_MODE_VALUES.has(config.mode) ? config.mode : 'titlecase' };
+    case 'create_task':
+      return { taskName: clampText(config.taskName) };
+    case 'notify':
+      return { message: clampText(config.message) };
+    case 'condition':
+      return {
+        field: config.field === 'body' ? 'body' : 'title',
+        contains: clampText(config.contains),
+      };
+    default:
+      return {};
   }
-  if (actionType === 'create_task') {
-    return {
-      taskName: clampString(cfg.taskName, ''),
-    };
-  }
-  if (actionType === 'notify') {
-    return {
-      message: clampString(cfg.message, ''),
-    };
-  }
-  if (actionType === 'condition') {
-    return {
-      field: cfg.field === 'body' ? 'body' : 'title',
-      contains: clampString(cfg.contains, ''),
-    };
-  }
-  return {};
 }
 
-function normalizeStep(step, workflowId, index) {
-  if (!step || typeof step !== 'object' || Array.isArray(step)) return null;
-  if (!hasActionMeta(step.actionType)) return null;
-
-  return {
-    id: typeof step.id === 'string' && step.id.trim() ? step.id.slice(0, 128) : makeId('step'),
-    workflowId,
-    order: typeof step.order === 'number' && Number.isFinite(step.order) ? step.order : index,
-    actionType: step.actionType,
-    config: sanitizeStepConfig(step.actionType, step.config),
-  };
-}
-
-function normalizeWorkflow(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.slice(0, 128) : makeId('wf');
-  const steps = Array.isArray(raw.steps)
-    ? raw.steps
-        .map((step, idx) => normalizeStep(step, id, idx))
-        .filter(Boolean)
-        .sort((a, b) => a.order - b.order)
-        .slice(0, MAX_STEPS)
-        .map((step, idx) => ({ ...step, order: idx }))
-    : [];
+function normalizeWorkflow(raw, seenWorkflowIds) {
+  if (!isPlainObject(raw)) return null;
+  const id = uniqueId(raw.id, 'wf', seenWorkflowIds);
+  const seenStepIds = new Set();
+  const steps = sortSteps(
+    Array.isArray(raw.steps)
+      ? raw.steps.filter((step) => isPlainObject(step) && isKnownAction(step.actionType))
+      : []
+  )
+    .slice(0, MAX_STEPS)
+    .map((step, order) => ({
+      id: uniqueId(step.id, 'step', seenStepIds),
+      workflowId: id,
+      order,
+      actionType: step.actionType,
+      config: sanitizeStepConfig(step.actionType, step.config),
+    }));
 
   return {
     id,
-    name: clampString(raw.name, ''),
-    description: clampString(raw.description, ''),
+    name: clampText(raw.name),
+    description: clampText(raw.description),
     triggerType: VALID_TRIGGERS.includes(raw.triggerType) ? raw.triggerType : 'manual',
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     steps,
   };
 }
 
-/**
- * Loads workflows safely from localStorage.
- * Validates stored JSON shape and copies only known fields.
- * @returns {{ workflows: Array, warning: string | null }}
- */
-export function loadWorkflows() {
+function getStorage() {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return { workflows: [], warning: 'Local browser storage is unavailable.' };
-    }
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return { workflows: [], warning: null };
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return {
-        workflows: [],
-        warning: 'Saved workflow data was corrupted and could not be read.',
-      };
-    }
-    const workflows = parsed.map(normalizeWorkflow).filter(Boolean).slice(0, MAX_WORKFLOWS);
-    return { workflows, warning: null };
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
   } catch {
-    return {
-      workflows: [],
-      warning: 'Could not read saved workflows from localStorage (corrupted or blocked).',
-    };
+    return null;
   }
 }
 
-/**
- * Saves workflows safely to localStorage within the MAX_WORKFLOWS limit.
- * @param {Array} workflows
- * @returns {{ ok: boolean, error: string | null }}
- */
-export function saveWorkflows(workflows) {
+export function loadWorkflows() {
+  const storage = getStorage();
+  if (!storage) {
+    return {
+      workflows: [],
+      warning: 'Browser storage is unavailable, so saved workflows will not survive a reload.',
+    };
+  }
+
+  let parsed;
   try {
-    if (!Array.isArray(workflows)) {
-      return { ok: false, error: 'Workflows list is invalid.' };
-    }
-    if (workflows.length > MAX_WORKFLOWS) {
-      return {
-        ok: false,
-        error: `Cannot save more than ${MAX_WORKFLOWS} workflows. Delete an older workflow first.`,
-      };
-    }
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return { ok: false, error: 'Local browser storage is unavailable.' };
-    }
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workflows));
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return { workflows: [], warning: null };
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = undefined;
+  }
+  if (!Array.isArray(parsed)) {
+    return {
+      workflows: [],
+      warning: 'Saved workflows could not be read because the stored data is corrupted.',
+    };
+  }
+
+  const seenIds = new Set();
+  const workflows = parsed.map((raw) => normalizeWorkflow(raw, seenIds)).filter(Boolean);
+  const skipped = parsed.length - workflows.length;
+  let warning = null;
+  if (skipped > 0) {
+    warning = `${skipped} saved workflow${skipped === 1 ? ' was' : 's were'} unreadable and skipped.`;
+  } else if (workflows.length > MAX_WORKFLOWS) {
+    warning = `Only the first ${MAX_WORKFLOWS} saved workflows were loaded.`;
+  }
+  return { workflows: workflows.slice(0, MAX_WORKFLOWS), warning };
+}
+
+export function loadLastOpenedId() {
+  try {
+    return getStorage()?.getItem(LAST_OPENED_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastOpenedId(id) {
+  try {
+    getStorage()?.setItem(LAST_OPENED_KEY, id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function saveWorkflows(workflows) {
+  if (!Array.isArray(workflows)) return { ok: false, error: 'The workflow list is invalid.' };
+  if (workflows.length > MAX_WORKFLOWS) {
+    return { ok: false, error: `You can save at most ${MAX_WORKFLOWS} workflows.` };
+  }
+  const storage = getStorage();
+  if (!storage) {
+    return { ok: false, error: 'Browser storage is unavailable, so changes were not saved.' };
+  }
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(workflows));
     return { ok: true, error: null };
   } catch {
     return {
       ok: false,
-      error: 'Could not save to localStorage. Storage may be full or disabled.',
+      error:
+        'Could not write to browser storage (it may be full or blocked). Export your workflow to keep a copy.',
     };
   }
 }
 
-/**
- * Exports a workflow as formatted JSON containing only known fields.
- * @param {object} workflow
- * @returns {string}
- */
 export function exportWorkflowJson(workflow) {
-  const safeTrigger = VALID_TRIGGERS.includes(workflow?.triggerType)
-    ? workflow.triggerType
-    : 'manual';
+  const steps = sortSteps(workflow?.steps)
+    .filter((step) => isKnownAction(step?.actionType))
+    .slice(0, MAX_STEPS)
+    .map((step, order) => ({
+      order,
+      actionType: step.actionType,
+      config: sanitizeStepConfig(step.actionType, step.config),
+    }));
 
-  const steps = Array.isArray(workflow?.steps)
-    ? [...workflow.steps]
-        .filter((step) => hasActionMeta(step?.actionType))
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-        .slice(0, MAX_STEPS)
-        .map((step, index) => ({
-          order: index,
-          actionType: step.actionType,
-          config: sanitizeStepConfig(step.actionType, step.config),
-        }))
-    : [];
-
-  const payload = {
-    schema: 'flowstate.workflow.v1',
-    workflow: {
-      name: clampString(workflow?.name, ''),
-      description: clampString(workflow?.description, ''),
-      triggerType: safeTrigger,
-      enabled: typeof workflow?.enabled === 'boolean' ? workflow.enabled : true,
-      steps,
+  return JSON.stringify(
+    {
+      schema: EXPORT_SCHEMA,
+      workflow: {
+        name: clampText(workflow?.name),
+        description: clampText(workflow?.description),
+        triggerType: VALID_TRIGGERS.includes(workflow?.triggerType)
+          ? workflow.triggerType
+          : 'manual',
+        enabled: typeof workflow?.enabled === 'boolean' ? workflow.enabled : true,
+        steps,
+      },
     },
-  };
-  return JSON.stringify(payload, null, 2);
+    null,
+    2
+  );
 }
 
-/**
- * Parses and strictly validates an imported workflow JSON string.
- * Checks byte size limit, shape, types, step count, and copies only known fields.
- * @param {string} jsonText
- * @returns {{ ok: true, workflow: object } | { ok: false, error: string }}
- */
+const fail = (error) => ({ ok: false, error });
+
+function checkStep(step, number) {
+  if (!isPlainObject(step) || !isKnownAction(step.actionType)) {
+    return `Step ${number} has an unknown or missing actionType.`;
+  }
+  const label = `Step ${number} (${ACTION_META[step.actionType].label})`;
+  if (step.config !== undefined && !isPlainObject(step.config)) {
+    return `${label} has an invalid "config" object.`;
+  }
+  const config = step.config ?? {};
+  const textField = { create_task: 'taskName', notify: 'message', condition: 'contains' }[
+    step.actionType
+  ];
+
+  if (
+    step.actionType === 'format_title' &&
+    config.mode !== undefined &&
+    !FORMAT_MODE_VALUES.has(config.mode)
+  ) {
+    return `${label} has an unknown mode ${describe(config.mode)}.`;
+  }
+  if (
+    step.actionType === 'condition' &&
+    config.field !== undefined &&
+    !['title', 'body'].includes(config.field)
+  ) {
+    return `${label} "field" must be "title" or "body".`;
+  }
+  if (textField && config[textField] !== undefined) {
+    if (typeof config[textField] !== 'string') return `${label} "${textField}" must be a string.`;
+    if (config[textField].length > MAX_INPUT_LENGTH) {
+      return `${label} "${textField}" is over the ${LIMIT}-character limit.`;
+    }
+  }
+  return null;
+}
+
 export function parseImportedWorkflowJson(jsonText) {
+  try {
+    return parseImport(jsonText);
+  } catch {
+    return fail('The workflow JSON could not be read.');
+  }
+}
+
+function parseImport(jsonText) {
   if (typeof jsonText !== 'string' || !jsonText.trim()) {
-    return { ok: false, error: 'Please provide JSON content to import.' };
+    return fail('Paste workflow JSON or choose a file first.');
   }
 
-  const byteSize = new TextEncoder().encode(jsonText).length;
-  if (byteSize > MAX_IMPORT_BYTES) {
-    return {
-      ok: false,
-      error: `Imported JSON is ${(byteSize / 1024).toFixed(1)} KB, exceeding the ${MAX_IMPORT_BYTES / 1024} KB limit.`,
-    };
+  const bytes = new TextEncoder().encode(jsonText).length;
+  if (bytes > MAX_IMPORT_BYTES) {
+    return fail(
+      `The JSON is ${(bytes / 1024).toFixed(1)} KB, over the ${MAX_IMPORT_BYTES / 1024} KB import limit.`
+    );
   }
 
   let parsed;
   try {
     parsed = JSON.parse(jsonText);
   } catch {
-    return { ok: false, error: 'Invalid JSON syntax. Please check the file or pasted text.' };
+    return fail('Invalid JSON syntax. Check the file or pasted text.');
+  }
+  if (!isPlainObject(parsed)) return fail('The JSON must describe a single workflow object.');
+  if (Object.hasOwn(parsed, 'schema') && parsed.schema !== EXPORT_SCHEMA) {
+    return fail(`Unsupported schema ${describe(parsed.schema)}. Expected "${EXPORT_SCHEMA}".`);
   }
 
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, error: 'Imported JSON must describe a workflow object.' };
-  }
+  const candidate = Object.hasOwn(parsed, 'workflow') ? parsed.workflow : parsed;
+  if (!isPlainObject(candidate)) return fail('The "workflow" field must be an object.');
 
-  const hasWrappedWorkflow = Object.hasOwn(parsed, 'workflow');
-  if (
-    hasWrappedWorkflow &&
-    (!parsed.workflow || typeof parsed.workflow !== 'object' || Array.isArray(parsed.workflow))
-  ) {
-    return { ok: false, error: 'Imported JSON "workflow" field must be an object.' };
-  }
-
-  const candidate = hasWrappedWorkflow ? parsed.workflow : parsed;
-
-  if (typeof candidate.name !== 'string') {
-    return { ok: false, error: 'Imported workflow JSON is missing a valid "name" string.' };
-  }
+  if (typeof candidate.name !== 'string') return fail('The workflow needs a "name" string.');
   if (candidate.name.length > MAX_INPUT_LENGTH) {
-    return {
-      ok: false,
-      error: `Imported workflow name exceeds ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
-    };
+    return fail(`The workflow name is over the ${LIMIT}-character limit.`);
   }
-
   if (candidate.description !== undefined && typeof candidate.description !== 'string') {
-    return { ok: false, error: 'Imported workflow "description" must be a string.' };
+    return fail('The workflow "description" must be a string.');
   }
-  if (typeof candidate.description === 'string' && candidate.description.length > MAX_INPUT_LENGTH) {
-    return {
-      ok: false,
-      error: `Imported workflow description exceeds ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
-    };
+  if (
+    typeof candidate.description === 'string' &&
+    candidate.description.length > MAX_INPUT_LENGTH
+  ) {
+    return fail(`The workflow description is over the ${LIMIT}-character limit.`);
   }
-
   if (candidate.triggerType !== undefined && !VALID_TRIGGERS.includes(candidate.triggerType)) {
-    return {
-      ok: false,
-      error: `Unsupported triggerType "${String(candidate.triggerType)}". Expected "manual" or "sample_record".`,
-    };
+    return fail(
+      `Unknown triggerType ${describe(candidate.triggerType)}. Use "manual" or "sample_record".`
+    );
   }
-
   if (candidate.enabled !== undefined && typeof candidate.enabled !== 'boolean') {
-    return { ok: false, error: 'Imported workflow "enabled" field must be a boolean.' };
+    return fail('The workflow "enabled" field must be true or false.');
   }
-
-  if (!Array.isArray(candidate.steps)) {
-    return { ok: false, error: 'Imported workflow JSON must contain a "steps" array.' };
-  }
-
+  if (!Array.isArray(candidate.steps)) return fail('The workflow needs a "steps" array.');
   if (candidate.steps.length > MAX_STEPS) {
-    return {
-      ok: false,
-      error: `Imported workflow has ${candidate.steps.length} steps, exceeding the ${MAX_STEPS}-step limit.`,
-    };
+    return fail(
+      `The workflow has ${candidate.steps.length} steps, over the ${MAX_STEPS}-step limit.`
+    );
   }
-
-  const sanitizedSteps = [];
-  const workflowId = makeId('wf');
 
   for (let i = 0; i < candidate.steps.length; i += 1) {
-    const step = candidate.steps[i];
-    if (!step || typeof step !== 'object' || Array.isArray(step) || !hasActionMeta(step.actionType)) {
-      return {
-        ok: false,
-        error: `Imported step ${i + 1} has an unknown or missing actionType.`,
-      };
-    }
-
-    if (
-      step.config !== undefined &&
-      (!step.config || typeof step.config !== 'object' || Array.isArray(step.config))
-    ) {
-      return {
-        ok: false,
-        error: `Imported step ${i + 1} (${ACTION_META[step.actionType].label}) has an invalid config object.`,
-      };
-    }
-
-    const rawCfg = step.config || {};
-    if (step.actionType === 'format_title' && rawCfg.mode !== undefined && !VALID_FORMAT_MODES.has(rawCfg.mode)) {
-      return {
-        ok: false,
-        error: `Imported step ${i + 1} has invalid format_title mode "${String(rawCfg.mode)}".`,
-      };
-    }
-    if (step.actionType === 'create_task' && rawCfg.taskName !== undefined && typeof rawCfg.taskName !== 'string') {
-      return { ok: false, error: `Imported step ${i + 1} "taskName" must be a string.` };
-    }
-    if (step.actionType === 'notify' && rawCfg.message !== undefined && typeof rawCfg.message !== 'string') {
-      return { ok: false, error: `Imported step ${i + 1} "message" must be a string.` };
-    }
-    if (step.actionType === 'condition') {
-      if (rawCfg.field !== undefined && rawCfg.field !== 'title' && rawCfg.field !== 'body') {
-        return { ok: false, error: `Imported step ${i + 1} condition "field" must be "title" or "body".` };
-      }
-      if (rawCfg.contains !== undefined && typeof rawCfg.contains !== 'string') {
-        return { ok: false, error: `Imported step ${i + 1} condition "contains" must be a string.` };
-      }
-    }
-
-    const safeConfig = sanitizeStepConfig(step.actionType, rawCfg);
-    for (const val of Object.values(safeConfig)) {
-      if (typeof val === 'string' && val.length > MAX_INPUT_LENGTH) {
-        return {
-          ok: false,
-          error: `Imported step ${i + 1} text exceeds ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
-        };
-      }
-    }
-
-    sanitizedSteps.push({
-      id: makeId('step'),
-      workflowId,
-      order: i,
-      actionType: step.actionType,
-      config: safeConfig,
-    });
+    const problem = checkStep(candidate.steps[i], i + 1);
+    if (problem) return fail(problem);
   }
 
-  const workflow = {
-    id: workflowId,
-    name: candidate.name,
-    description: typeof candidate.description === 'string' ? candidate.description : '',
-    triggerType: VALID_TRIGGERS.includes(candidate.triggerType) ? candidate.triggerType : 'manual',
-    enabled: typeof candidate.enabled === 'boolean' ? candidate.enabled : true,
-    steps: sanitizedSteps,
-  };
+  const id = createId('wf');
+  const steps = sortSteps(candidate.steps).map((step, order) => ({
+    id: createId('step'),
+    workflowId: id,
+    order,
+    actionType: step.actionType,
+    config: sanitizeStepConfig(step.actionType, step.config),
+  }));
 
-  return { ok: true, workflow };
+  return {
+    ok: true,
+    workflow: {
+      id,
+      name: candidate.name,
+      description: candidate.description ?? '',
+      triggerType: candidate.triggerType ?? 'manual',
+      enabled: candidate.enabled ?? true,
+      steps,
+    },
+  };
 }

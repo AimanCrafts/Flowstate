@@ -1,111 +1,64 @@
+import { createId } from '../ids.js';
 import { actions, cloneContext } from './actions.js';
-import { validateSampleInput, validateWorkflow } from './validate.js';
+import { describeAction, sortSteps, validateSampleInput, validateWorkflow } from './validate.js';
 
-function makeId(prefix = 'run') {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}_${crypto.randomUUID()}`;
-  }
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+export function runInput(triggerType, sampleInput) {
+  return {
+    title: typeof sampleInput?.title === 'string' ? sampleInput.title : '',
+    body:
+      triggerType === 'sample_record' && typeof sampleInput?.body === 'string'
+        ? sampleInput.body
+        : '',
+  };
 }
 
-/**
- * Pure execution engine: validates workflow & input, then visits each step once in order
- * on an isolated copy of the context.
- * @param {object} workflow
- * @param {{ title?: string, body?: string }} sampleInput
- */
-export function executeWorkflow(workflow, sampleInput = {}) {
+export function executeWorkflow(workflow, sampleInput = {}, runId = createId('run')) {
   const errors = [
     ...validateWorkflow(workflow),
     ...validateSampleInput(workflow?.triggerType, sampleInput),
   ];
+  if (errors.length > 0) return { ok: false, errors };
 
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-
-  const initialInput = {
-    title: typeof sampleInput?.title === 'string' ? sampleInput.title : '',
-    body:
-      workflow.triggerType === 'sample_record' && typeof sampleInput?.body === 'string'
-        ? sampleInput.body
-        : '',
-  };
-
-  let ctx = cloneContext(initialInput);
-  let halted = false;
-  let haltReason = '';
-  let runStatus = 'success';
+  const input = runInput(workflow.triggerType, sampleInput);
+  let ctx = cloneContext(input);
+  let status = 'success';
+  let skipReason = null;
   const logs = [];
 
-  const sortedSteps = [...workflow.steps].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  for (const step of sortSteps(workflow.steps)) {
+    const entry = { stepId: step.id, actionType: step.actionType, input: cloneContext(ctx) };
 
-  for (const step of sortedSteps) {
-    if (halted) {
-      logs.push({
-        stepId: step.id,
-        actionType: step.actionType,
-        status: 'skipped',
-        input: cloneContext(ctx),
-        output: null,
-        message: haltReason || 'Skipped because an earlier step stopped or failed the run.',
-      });
+    if (skipReason) {
+      logs.push({ ...entry, status: 'skipped', output: null, message: skipReason });
       continue;
     }
 
-    const inputSnapshot = cloneContext(ctx);
-
     try {
       if (!Object.hasOwn(actions, step.actionType)) {
-        throw new Error(`Unsupported action "${step.actionType}".`);
+        throw new Error(`Unknown action ${describeAction(step.actionType)}.`);
       }
-
-      const actionFn = actions[step.actionType];
-      const result = actionFn(ctx, step.config);
+      const result = actions[step.actionType](ctx, step.config);
       ctx = result.ctx;
-
-      logs.push({
-        stepId: step.id,
-        actionType: step.actionType,
-        status: 'passed',
-        input: inputSnapshot,
-        output: cloneContext(ctx),
-        message: result.message,
-      });
-
+      logs.push({ ...entry, status: 'passed', output: cloneContext(ctx), message: result.message });
       if (result.stop) {
-        halted = true;
-        runStatus = 'stopped';
-        haltReason = 'Skipped because condition was not met.';
+        status = 'stopped';
+        skipReason = 'Skipped because the condition was not met.';
       }
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unexpected step execution error.';
+    } catch (error) {
       logs.push({
-        stepId: step.id,
-        actionType: step.actionType,
+        ...entry,
         status: 'failed',
-        input: inputSnapshot,
         output: null,
-        message: errorMessage,
+        message: error instanceof Error ? error.message : 'The step failed unexpectedly.',
       });
-      halted = true;
-      runStatus = 'failed';
-      haltReason = 'Skipped because an earlier step failed.';
+      status = 'failed';
+      skipReason = 'Skipped because an earlier step failed.';
     }
   }
 
-  const run = {
-    id: makeId('run'),
-    workflowId: workflow.id,
-    input: initialInput,
-    status: runStatus,
-    logs,
-    ranAt: new Date().toISOString(),
-  };
-
   return {
     ok: true,
-    run,
+    run: { id: runId, workflowId: workflow.id, input, status, logs },
     finalContext: ctx,
   };
 }

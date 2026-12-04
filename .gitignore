@@ -25,3 +25,10 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Deployment, coverage and keys
+.vercel/
+coverage/
+*.pem
+*.key
+.claude/settings.local.json

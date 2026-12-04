@@ -1,79 +1,44 @@
-function createId(prefix) {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}_${crypto.randomUUID()}`;
-  }
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
+import { createId } from '../ids.js';
 
-export const WORKFLOW_TEMPLATES = [
+export const WORKFLOW_TEMPLATES = Object.freeze([
   {
     templateId: 'note-to-task',
     name: 'Note to task',
-    description: 'Formats a messy note title into Title Case, creates a review task, and sends a notification.',
+    description: 'Cleans up a note title, creates a review task, and shows a notification.',
     triggerType: 'manual',
-    sampleHint: 'Try running with: "  meeting notes  "',
-    defaultSampleInput: { title: '  meeting notes  ', body: '' },
+    sampleInput: { title: '  meeting notes  ', body: '' },
     steps: [
-      {
-        order: 0,
-        actionType: 'format_title',
-        config: { mode: 'titlecase' },
-      },
-      {
-        order: 1,
-        actionType: 'create_task',
-        config: { taskName: 'Review {{title}}' },
-      },
-      {
-        order: 2,
-        actionType: 'notify',
-        config: { message: 'Task created for {{title}}' },
-      },
+      { actionType: 'format_title', config: { mode: 'titlecase' } },
+      { actionType: 'create_task', config: { taskName: 'Review {{title}}' } },
+      { actionType: 'notify', config: { message: 'Task created for {{title}}' } },
     ],
   },
   {
     templateId: 'urgent-filter',
     name: 'Urgent filter',
-    description: 'Checks if a title contains "urgent" before creating a priority task and alerting you.',
+    description: 'Creates a task and an alert only when the title contains "urgent".',
     triggerType: 'manual',
-    sampleHint: 'Try "urgent client bug" or "weekly report"',
-    defaultSampleInput: { title: 'weekly report', body: '' },
+    sampleInput: { title: 'urgent client bug', body: '' },
     steps: [
-      {
-        order: 0,
-        actionType: 'condition',
-        config: { field: 'title', contains: 'urgent' },
-      },
-      {
-        order: 1,
-        actionType: 'create_task',
-        config: { taskName: 'Handle {{title}}' },
-      },
-      {
-        order: 2,
-        actionType: 'notify',
-        config: { message: 'Urgent item added' },
-      },
+      { actionType: 'condition', config: { field: 'title', contains: 'urgent' } },
+      { actionType: 'create_task', config: { taskName: 'Handle {{title}}' } },
+      { actionType: 'notify', config: { message: 'Urgent item added' } },
     ],
   },
-];
+]);
 
-/**
- * Instantiates a fresh editable workflow object from a template.
- * @param {object} template
- */
 export function instantiateTemplate(template) {
-  const workflowId = createId('wf');
+  const id = createId('wf');
   return {
-    id: workflowId,
+    id,
     name: template.name,
     description: template.description,
     triggerType: template.triggerType,
     enabled: true,
-    steps: template.steps.map((step, index) => ({
+    steps: template.steps.map((step, order) => ({
       id: createId('step'),
-      workflowId,
-      order: index,
+      workflowId: id,
+      order,
       actionType: step.actionType,
       config: { ...step.config },
     })),
@@ -81,9 +46,8 @@ export function instantiateTemplate(template) {
 }
 
 export function createBlankWorkflow() {
-  const workflowId = createId('wf');
   return {
-    id: workflowId,
+    id: createId('wf'),
     name: '',
     description: '',
     triggerType: 'manual',

@@ -1,90 +1,80 @@
 import { useRef } from 'react';
-import {
-  AlertCircle,
-  AlertTriangle,
-  ArrowDown,
-  ArrowUp,
-  Bell,
-  CheckSquare,
-  Filter,
-  Trash2,
-  Type,
-} from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { ACTION_META, CONDITION_FIELDS, FORMAT_MODES } from '../engine/actions.js';
-import { MAX_INPUT_LENGTH } from '../limits.js';
+import { ACTION_ICONS } from './actionIcons.js';
+import { inputClass, LABEL } from './styles.js';
+import { CharCount, FieldError, IconButton, Required } from './ui.jsx';
 
-const ACTION_VISUALS = {
-  format_title: {
-    Icon: Type,
-    badgeClass: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-    iconBgClass: 'bg-indigo-50 text-indigo-600',
-  },
-  create_task: {
-    Icon: CheckSquare,
-    badgeClass: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-    iconBgClass: 'bg-emerald-50 text-emerald-600',
-  },
-  notify: {
-    Icon: Bell,
-    badgeClass: 'bg-sky-50 text-sky-700 ring-sky-200',
-    iconBgClass: 'bg-sky-50 text-sky-600',
-  },
-  condition: {
-    Icon: Filter,
-    badgeClass: 'bg-amber-50 text-amber-800 ring-amber-200',
-    iconBgClass: 'bg-amber-50 text-amber-600',
-  },
-};
+const BODY_PLACEHOLDER = /\{\{\s*body\s*\}\}/;
 
-function PlaceholderToolbar({ inputRef, currentValue, onInsert, triggerType }) {
-  const insertToken = (token) => {
-    const el = inputRef.current;
-    const value = typeof currentValue === 'string' ? currentValue : '';
-    if (!el || typeof el.selectionStart !== 'number') {
-      onInsert(`${value}${token}`);
-      return;
-    }
-    const start = el.selectionStart;
-    const end = el.selectionEnd ?? start;
-    const next = `${value.slice(0, start)}${token}${value.slice(end)}`;
-    onInsert(next);
+function TemplateField({ id, label, value, placeholder, error, triggerType, onChange }) {
+  const inputRef = useRef(null);
+  const hasCaret = useRef(false);
+  const tokens = triggerType === 'sample_record' ? ['{{title}}', '{{body}}'] : ['{{title}}'];
+  const bodyIsAlwaysEmpty = triggerType !== 'sample_record' && BODY_PLACEHOLDER.test(value);
+  const errorId = `${id}-error`;
+
+  const insert = (token) => {
+    const input = inputRef.current;
+    const start = hasCaret.current && input ? input.selectionStart : value.length;
+    const end = hasCaret.current && input ? input.selectionEnd : value.length;
+    onChange(`${value.slice(0, start)}${token}${value.slice(end)}`);
     requestAnimationFrame(() => {
-      el.focus();
-      const pos = start + token.length;
-      el.setSelectionRange(pos, pos);
+      if (!input) return;
+      const caret = start + token.length;
+      input.focus();
+      input.setSelectionRange(caret, caret);
     });
   };
 
-  const usesBody = typeof currentValue === 'string' && /\{\{\s*body\s*\}\}/.test(currentValue);
-
   return (
-    <div className="mt-1.5 space-y-1">
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-        <span>Insert variable:</span>
-        <button
-          type="button"
-          onClick={() => insertToken('{{title}}')}
-          className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-        >
-          + {'{{title}}'}
-        </button>
-        <button
-          type="button"
-          onClick={() => insertToken('{{body}}')}
-          className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-        >
-          + {'{{body}}'}
-        </button>
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className={LABEL}>
+          {label}
+          <Required />
+        </label>
+        <CharCount value={value} />
       </div>
-      {usesBody && triggerType === 'manual' && (
-        <p className="flex items-center gap-1 text-[11px] text-amber-700">
-          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span>
-            {'{{body}}'} is empty with Manual run — switch Trigger to{' '}
-            <strong>New sample record</strong> to provide body text.
-          </span>
+      <div className="mt-1 flex flex-col gap-1.5 @md:flex-row">
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onFocus={() => {
+            hasCaret.current = true;
+          }}
+          placeholder={placeholder}
+          aria-required="true"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+          className={inputClass(error, 'min-w-0 flex-1')}
+        />
+        <div className="flex gap-1.5">
+          {tokens.map((token) => (
+            <button
+              key={token}
+              type="button"
+              onClick={() => insert(token)}
+              aria-label={`Insert ${token} into ${label}`}
+              title={`Insert ${token}`}
+              className="rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 font-mono text-xs text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+            >
+              {token}
+            </button>
+          ))}
+        </div>
+      </div>
+      {bodyIsAlwaysEmpty && (
+        <p className="mt-1 flex items-start gap-1 text-xs text-amber-800">
+          <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {'{{body}}'} is always empty with Manual run. Switch the trigger to New sample record to
+          use it.
         </p>
       )}
+      <FieldError id={errorId} message={error} />
     </div>
   );
 }
@@ -92,289 +82,161 @@ function PlaceholderToolbar({ inputRef, currentValue, onInsert, triggerType }) {
 export default function StepCard({
   step,
   index,
-  totalSteps,
+  total,
   triggerType,
   errors,
   onChangeConfig,
-  onMoveUp,
-  onMoveDown,
+  onMove,
   onRemove,
 }) {
-  const inputRef = useRef(null);
-
-  const meta = Object.hasOwn(ACTION_META, step.actionType)
-    ? ACTION_META[step.actionType]
-    : { label: step.actionType, description: 'Unknown action type.' };
-
-  const visual = ACTION_VISUALS[step.actionType] || {
-    Icon: AlertCircle,
-    badgeClass: 'bg-slate-100 text-slate-700 ring-slate-200',
-    iconBgClass: 'bg-slate-100 text-slate-600',
-  };
-  const { Icon } = visual;
-
-  const stepErrors = errors.filter((err) => err.stepId === step.id);
-  const errorForField = (field) => stepErrors.find((err) => err.field === field)?.message;
-
-  const textValue =
-    step.actionType === 'create_task'
-      ? step.config?.taskName ?? ''
-      : step.actionType === 'notify'
-        ? step.config?.message ?? ''
-        : step.actionType === 'condition'
-          ? step.config?.contains ?? ''
-          : '';
+  const meta = ACTION_META[step.actionType];
+  const { Icon, color } = ACTION_ICONS[step.actionType];
+  const number = index + 1;
+  const fieldId = (field) => `step-${step.id}-${field}`;
+  const errorFor = (field) => errors.find((error) => error.field === field)?.message;
+  const config = step.config ?? {};
 
   return (
-    <div
+    <li
       id={`step-card-${step.id}`}
-      className={`rounded-xl border bg-white p-4 shadow-xs transition ${
-        stepErrors.length > 0
-          ? 'border-rose-300 ring-2 ring-rose-100'
-          : 'border-slate-200 hover:border-slate-300'
+      tabIndex={-1}
+      className={`@container rounded-lg border bg-white p-3 ${
+        errors.length > 0 ? 'border-rose-300 ring-1 ring-rose-200' : 'border-slate-200'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${visual.iconBgClass}`}
-          >
-            <Icon className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold tracking-wide text-slate-400 uppercase">
-                Step {index + 1}
-              </span>
-              <span className="text-sm font-semibold text-slate-900">{meta.label}</span>
-            </div>
-            <p className="text-xs text-slate-500">{meta.description}</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onMoveUp}
-            disabled={index === 0}
-            aria-label={`Move step ${index + 1} up`}
-            title="Move step up"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">Up</span>
-          </button>
-          <button
-            type="button"
-            onClick={onMoveDown}
-            disabled={index === totalSteps - 1}
-            aria-label={`Move step ${index + 1} down`}
-            title="Move step down"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">Down</span>
-          </button>
-          <button
-            type="button"
-            onClick={onRemove}
-            aria-label={`Remove step ${index + 1}`}
-            title="Remove step"
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">Remove</span>
-          </button>
-        </div>
+      <div className="flex items-center gap-2">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-700">
+          {number}
+        </span>
+        <Icon className={`h-4 w-4 shrink-0 ${color}`} aria-hidden="true" />
+        <h4 className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">{meta.label}</h4>
+        <IconButton
+          id={fieldId('move-up')}
+          label={`Move step ${number} up`}
+          onClick={() => onMove(-1)}
+          disabled={index === 0}
+        >
+          <ArrowUp className="h-4 w-4" aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          id={fieldId('move-down')}
+          label={`Move step ${number} down`}
+          onClick={() => onMove(1)}
+          disabled={index === total - 1}
+        >
+          <ArrowDown className="h-4 w-4" aria-hidden="true" />
+        </IconButton>
+        <IconButton label={`Remove step ${number}`} onClick={onRemove} tone="danger">
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+        </IconButton>
       </div>
 
-      <div className="mt-3 space-y-3">
+      <div className="mt-2.5 sm:pl-8">
         {step.actionType === 'format_title' && (
           <div>
-            <label
-              htmlFor={`step-${step.id}-mode`}
-              className="block text-xs font-medium text-slate-700"
-            >
-              Formatting mode
+            <label htmlFor={fieldId('mode')} className={LABEL}>
+              Mode
             </label>
             <select
-              id={`step-${step.id}-mode`}
-              value={step.config?.mode || 'titlecase'}
-              onChange={(e) => onChangeConfig({ mode: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 focus:outline-none"
+              id={fieldId('mode')}
+              value={config.mode ?? ''}
+              onChange={(event) => onChangeConfig({ mode: event.target.value })}
+              aria-invalid={Boolean(errorFor('mode'))}
+              aria-describedby={`${fieldId('mode')}-hint${errorFor('mode') ? ` ${fieldId('mode')}-error` : ''}`}
+              className={inputClass(errorFor('mode'), 'mt-1')}
             >
-              {FORMAT_MODES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
+              {FORMAT_MODES.map((mode) => (
+                <option key={mode.value} value={mode.value}>
+                  {mode.label}
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Always trims leading/trailing spaces before transforming the title.
+            <p id={`${fieldId('mode')}-hint`} className="mt-1 text-xs text-slate-600">
+              Leading and trailing spaces are always removed.
             </p>
-            {errorForField('mode') && (
-              <p className="mt-1 flex items-center gap-1 text-xs font-medium text-rose-600">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {errorForField('mode')}
-              </p>
-            )}
+            <FieldError id={`${fieldId('mode')}-error`} message={errorFor('mode')} />
           </div>
         )}
 
         {step.actionType === 'create_task' && (
-          <div>
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor={`step-${step.id}-taskName`}
-                className="block text-xs font-medium text-slate-700"
-              >
-                Task name <span className="text-rose-600">*</span>
-              </label>
-              {textValue.length > MAX_INPUT_LENGTH * 0.8 && (
-                <span
-                  className={`text-[11px] ${
-                    textValue.length > MAX_INPUT_LENGTH ? 'font-semibold text-rose-600' : 'text-slate-500'
-                  }`}
-                >
-                  {textValue.length.toLocaleString()} / {MAX_INPUT_LENGTH.toLocaleString()}
-                </span>
-              )}
-            </div>
-            <input
-              ref={inputRef}
-              id={`step-${step.id}-taskName`}
-              type="text"
-              value={step.config?.taskName ?? ''}
-              onChange={(e) => onChangeConfig({ taskName: e.target.value })}
-              placeholder="e.g. Review {{title}}"
-              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:ring-2 focus:outline-none ${
-                errorForField('taskName')
-                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200'
-                  : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-200'
-              }`}
-            />
-            <PlaceholderToolbar
-              inputRef={inputRef}
-              currentValue={step.config?.taskName ?? ''}
-              triggerType={triggerType}
-              onInsert={(nextVal) => onChangeConfig({ taskName: nextVal })}
-            />
-            {errorForField('taskName') && (
-              <p className="mt-1 flex items-center gap-1 text-xs font-medium text-rose-600">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {errorForField('taskName')}
-              </p>
-            )}
-          </div>
+          <TemplateField
+            id={fieldId('taskName')}
+            label="Task name"
+            value={config.taskName ?? ''}
+            placeholder="e.g. Review {{title}}"
+            error={errorFor('taskName')}
+            triggerType={triggerType}
+            onChange={(taskName) => onChangeConfig({ taskName })}
+          />
         )}
 
         {step.actionType === 'notify' && (
-          <div>
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor={`step-${step.id}-message`}
-                className="block text-xs font-medium text-slate-700"
-              >
-                Notification message <span className="text-rose-600">*</span>
-              </label>
-              {textValue.length > MAX_INPUT_LENGTH * 0.8 && (
-                <span
-                  className={`text-[11px] ${
-                    textValue.length > MAX_INPUT_LENGTH ? 'font-semibold text-rose-600' : 'text-slate-500'
-                  }`}
-                >
-                  {textValue.length.toLocaleString()} / {MAX_INPUT_LENGTH.toLocaleString()}
-                </span>
-              )}
-            </div>
-            <input
-              ref={inputRef}
-              id={`step-${step.id}-message`}
-              type="text"
-              value={step.config?.message ?? ''}
-              onChange={(e) => onChangeConfig({ message: e.target.value })}
-              placeholder="e.g. Task created for {{title}}"
-              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:ring-2 focus:outline-none ${
-                errorForField('message')
-                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200'
-                  : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-200'
-              }`}
-            />
-            <PlaceholderToolbar
-              inputRef={inputRef}
-              currentValue={step.config?.message ?? ''}
-              triggerType={triggerType}
-              onInsert={(nextVal) => onChangeConfig({ message: nextVal })}
-            />
-            {errorForField('message') && (
-              <p className="mt-1 flex items-center gap-1 text-xs font-medium text-rose-600">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {errorForField('message')}
-              </p>
-            )}
-          </div>
+          <TemplateField
+            id={fieldId('message')}
+            label="Message"
+            value={config.message ?? ''}
+            placeholder="e.g. Task created for {{title}}"
+            error={errorFor('message')}
+            triggerType={triggerType}
+            onChange={(message) => onChangeConfig({ message })}
+          />
         )}
 
         {step.actionType === 'condition' && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 @md:grid-cols-[10rem_minmax(0,1fr)]">
             <div>
-              <label
-                htmlFor={`step-${step.id}-field`}
-                className="block text-xs font-medium text-slate-700"
-              >
-                Field to check
+              <label htmlFor={fieldId('field')} className={LABEL}>
+                Field
               </label>
               <select
-                id={`step-${step.id}-field`}
-                value={step.config?.field || 'title'}
-                onChange={(e) => onChangeConfig({ field: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 focus:outline-none"
+                id={fieldId('field')}
+                value={config.field ?? ''}
+                onChange={(event) => onChangeConfig({ field: event.target.value })}
+                aria-invalid={Boolean(errorFor('field'))}
+                aria-describedby={errorFor('field') ? `${fieldId('field')}-error` : undefined}
+                className={inputClass(errorFor('field'), 'mt-1')}
               >
-                {CONDITION_FIELDS.map((f) => (
-                  <option key={f.value} value={f.value}>
-                    {f.label}
+                {CONDITION_FIELDS.map((field) => (
+                  <option key={field.value} value={field.value}>
+                    {field.label}
                   </option>
                 ))}
               </select>
-              {errorForField('field') && (
-                <p className="mt-1 flex items-center gap-1 text-xs font-medium text-rose-600">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  {errorForField('field')}
+              <FieldError id={`${fieldId('field')}-error`} message={errorFor('field')} />
+              {config.field === 'body' && triggerType !== 'sample_record' && (
+                <p className="mt-1 flex items-start gap-1 text-xs text-amber-800">
+                  <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  Body is always empty with Manual run, so this condition will stop the run.
                 </p>
               )}
             </div>
             <div>
-              <label
-                htmlFor={`step-${step.id}-contains`}
-                className="block text-xs font-medium text-slate-700"
-              >
-                Contains text <span className="text-rose-600">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor={fieldId('contains')} className={LABEL}>
+                  Contains
+                  <Required />
+                </label>
+                <CharCount value={config.contains ?? ''} />
+              </div>
               <input
-                id={`step-${step.id}-contains`}
+                id={fieldId('contains')}
                 type="text"
-                value={step.config?.contains ?? ''}
-                onChange={(e) => onChangeConfig({ contains: e.target.value })}
+                value={config.contains ?? ''}
+                onChange={(event) => onChangeConfig({ contains: event.target.value })}
                 placeholder="e.g. urgent"
-                className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:ring-2 focus:outline-none ${
-                  errorForField('contains')
-                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200'
-                    : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-200'
-                }`}
+                aria-required="true"
+                aria-invalid={Boolean(errorFor('contains'))}
+                aria-describedby={`${fieldId('contains')}-hint${errorFor('contains') ? ` ${fieldId('contains')}-error` : ''}`}
+                className={inputClass(errorFor('contains'), 'mt-1')}
               />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Case-insensitive. Stops run if not found.
+              <p id={`${fieldId('contains')}-hint`} className="mt-1 text-xs text-slate-600">
+                Not case-sensitive. If the text is missing, the run stops here.
               </p>
-              {errorForField('contains') && (
-                <p className="mt-1 flex items-center gap-1 text-xs font-medium text-rose-600">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  {errorForField('contains')}
-                </p>
-              )}
+              <FieldError id={`${fieldId('contains')}-error`} message={errorFor('contains')} />
             </div>
           </div>
         )}
       </div>
-    </div>
+    </li>
   );
 }

@@ -1,183 +1,136 @@
-/**
- * Safe, sandboxed built-in workflow actions for FlowState.
- * Never executes arbitrary user code or prototype properties.
- */
-
 export const ACTION_META = Object.freeze({
   format_title: Object.freeze({
-    type: 'format_title',
     label: 'Format title',
-    shortLabel: 'Format Title',
-    description: 'Trims whitespace and transforms the title casing.',
+    shortLabel: 'Format title',
+    hint: 'Trim the title and change its case',
+    primaryField: 'mode',
     defaultConfig: Object.freeze({ mode: 'titlecase' }),
   }),
   create_task: Object.freeze({
-    type: 'create_task',
     label: 'Create task',
-    shortLabel: 'Create Task',
-    description: 'Adds a simulated task using {{title}} or {{body}}.',
+    shortLabel: 'Create task',
+    hint: 'Add a task to the simulated task list',
+    primaryField: 'taskName',
     defaultConfig: Object.freeze({ taskName: '' }),
   }),
   notify: Object.freeze({
-    type: 'notify',
     label: 'Show notification',
     shortLabel: 'Notify',
-    description: 'Queues a simulated notification message.',
+    hint: 'Show a simulated notification',
+    primaryField: 'message',
     defaultConfig: Object.freeze({ message: '' }),
   }),
   condition: Object.freeze({
-    type: 'condition',
     label: 'Condition',
     shortLabel: 'Condition',
-    description: 'Continues only if the chosen field contains a value.',
+    hint: 'Continue only if a field contains some text',
+    primaryField: 'contains',
     defaultConfig: Object.freeze({ field: 'title', contains: '' }),
   }),
 });
 
-export const FORMAT_MODES = [
-  { value: 'trim', label: 'Trim whitespace only' },
+export const ACTION_TYPES = Object.freeze(Object.keys(ACTION_META));
+
+export const FORMAT_MODES = Object.freeze([
+  { value: 'trim', label: 'Trim only' },
   { value: 'uppercase', label: 'UPPERCASE' },
   { value: 'titlecase', label: 'Title Case' },
-];
+]);
 
-export const CONDITION_FIELDS = [
+export const FORMAT_MODE_VALUES = new Set(FORMAT_MODES.map((mode) => mode.value));
+
+export const CONDITION_FIELDS = Object.freeze([
   { value: 'title', label: 'Title' },
   { value: 'body', label: 'Body' },
-];
+]);
 
-export function hasActionMeta(actionType) {
+export function isKnownAction(actionType) {
   return typeof actionType === 'string' && Object.hasOwn(ACTION_META, actionType);
 }
 
-/**
- * Deep-clones the execution context so each step runs on an isolated snapshot.
- * @param {object} ctx
- * @returns {object}
- */
 export function cloneContext(ctx) {
   return {
     title: typeof ctx?.title === 'string' ? ctx.title : '',
     body: typeof ctx?.body === 'string' ? ctx.body : '',
-    tasks: Array.isArray(ctx?.tasks) ? ctx.tasks.map((t) => ({ name: t.name, done: Boolean(t.done) })) : [],
-    notifications: Array.isArray(ctx?.notifications) ? [...ctx.notifications] : [],
+    tasks: Array.isArray(ctx?.tasks)
+      ? ctx.tasks.map((task) => ({ name: String(task?.name ?? ''), done: Boolean(task?.done) }))
+      : [],
+    notifications: Array.isArray(ctx?.notifications) ? ctx.notifications.map(String) : [],
   };
 }
 
-/**
- * Safely substitutes {{title}} and {{body}} placeholders in a single pass as plain text.
- * Substituted values are never re-scanned for additional placeholders.
- * @param {string} template
- * @param {object} ctx
- * @returns {string}
- */
-export function interpolateTemplate(template, ctx) {
-  if (typeof template !== 'string') return '';
-  return template.replace(/\{\{\s*(title|body)\s*\}\}/g, (_, key) =>
-    key === 'title' ? (ctx?.title ?? '') : (ctx?.body ?? '')
-  );
+const PLACEHOLDER = /\{\{\s*(title|body)\s*\}\}/g;
+
+export function fillPlaceholders(text, ctx) {
+  if (typeof text !== 'string') return '';
+  return text.replace(PLACEHOLDER, (_, key) => (key === 'title' ? ctx.title : ctx.body));
 }
 
 function toTitleCase(text) {
-  return text.replace(/\S+/g, (word) => {
-    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
-  });
+  return text.replace(/\S+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
+}
+
+function requireText(value, message) {
+  const text = typeof value === 'string' ? value : '';
+  if (!text.trim()) throw new Error(message);
+  return text;
 }
 
 export const actions = Object.freeze({
   format_title(ctx, config) {
-    const nextCtx = cloneContext(ctx);
-    const trimmed = nextCtx.title.trim();
+    const next = cloneContext(ctx);
+    const trimmed = next.title.trim();
+    if (!trimmed) throw new Error('The title is empty, so there is nothing to format.');
 
-    if (!trimmed) {
-      throw new Error('Cannot format title because the input title is empty.');
-    }
+    const mode = FORMAT_MODES.find((option) => option.value === config?.mode);
+    if (!mode) throw new Error('Choose a valid format mode.');
 
-    const mode = config?.mode;
-    if (mode === 'trim') {
-      nextCtx.title = trimmed;
-    } else if (mode === 'uppercase') {
-      nextCtx.title = trimmed.toUpperCase();
-    } else if (mode === 'titlecase') {
-      nextCtx.title = toTitleCase(trimmed);
-    } else {
-      throw new Error(`Unknown format mode "${mode}".`);
-    }
+    if (mode.value === 'uppercase') next.title = trimmed.toUpperCase();
+    else if (mode.value === 'titlecase') next.title = toTitleCase(trimmed);
+    else next.title = trimmed;
 
-    return {
-      ctx: nextCtx,
-      stop: false,
-      message: `Formatted title (${mode}): "${nextCtx.title}"`,
-    };
+    return { ctx: next, stop: false, message: `Formatted the title as ${mode.label}.` };
   },
 
   create_task(ctx, config) {
-    const nextCtx = cloneContext(ctx);
-    const rawName = typeof config?.taskName === 'string' ? config.taskName : '';
-    if (!rawName.trim()) {
-      throw new Error('Task name cannot be blank.');
-    }
+    const next = cloneContext(ctx);
+    const template = requireText(config?.taskName, 'Task name is blank.');
+    const name = fillPlaceholders(template, next).trim();
+    if (!name) throw new Error('Task name is blank after filling in placeholders.');
 
-    const resolvedName = interpolateTemplate(rawName, nextCtx).trim();
-    if (!resolvedName) {
-      throw new Error('Resolved task name is blank after filling placeholders.');
-    }
-
-    const task = { name: resolvedName, done: false };
-    nextCtx.tasks.push(task);
-
-    return {
-      ctx: nextCtx,
-      stop: false,
-      message: `Created task "${task.name}"`,
-    };
+    next.tasks.push({ name, done: false });
+    return { ctx: next, stop: false, message: `Created task "${name}".` };
   },
 
   notify(ctx, config) {
-    const nextCtx = cloneContext(ctx);
-    const rawMessage = typeof config?.message === 'string' ? config.message : '';
-    if (!rawMessage.trim()) {
-      throw new Error('Notification message cannot be blank.');
-    }
+    const next = cloneContext(ctx);
+    const template = requireText(config?.message, 'Notification message is blank.');
+    const message = fillPlaceholders(template, next).trim();
+    if (!message) throw new Error('Notification message is blank after filling in placeholders.');
 
-    const resolvedMessage = interpolateTemplate(rawMessage, nextCtx).trim();
-    if (!resolvedMessage) {
-      throw new Error('Resolved notification message is blank after filling placeholders.');
-    }
-
-    nextCtx.notifications.push(resolvedMessage);
-
-    return {
-      ctx: nextCtx,
-      stop: false,
-      message: `Notification queued: "${resolvedMessage}"`,
-    };
+    next.notifications.push(message);
+    return { ctx: next, stop: false, message: `Showed notification "${message}".` };
   },
 
   condition(ctx, config) {
-    const nextCtx = cloneContext(ctx);
-    const field = config?.field === 'body' ? 'body' : 'title';
-    const contains = typeof config?.contains === 'string' ? config.contains : '';
+    const next = cloneContext(ctx);
+    const field = config?.field;
+    if (field !== 'title' && field !== 'body') throw new Error('Field must be title or body.');
 
-    if (!contains.trim()) {
-      throw new Error('Condition match text cannot be blank.');
-    }
+    const needle = requireText(config?.contains, 'Match text is blank.').trim();
+    const label = field === 'title' ? 'Title' : 'Body';
 
-    const fieldValue = String(nextCtx[field] ?? '');
-    const needle = contains.trim().toLowerCase();
-    const matched = fieldValue.toLowerCase().includes(needle);
-
-    if (!matched) {
+    if (!next[field].toLowerCase().includes(needle.toLowerCase())) {
       return {
-        ctx: nextCtx,
+        ctx: next,
         stop: true,
-        message: `Condition not met: ${field} ("${fieldValue}") does not contain "${contains.trim()}". Workflow stopped.`,
+        message: `${label} does not contain "${needle}", so the run stopped here.`,
       };
     }
-
     return {
-      ctx: nextCtx,
+      ctx: next,
       stop: false,
-      message: `Condition passed: ${field} contains "${contains.trim()}".`,
+      message: `${label} contains "${needle}", so the run continues.`,
     };
   },
 });
