@@ -6,7 +6,12 @@ import {
 } from '../src/data/templates.js';
 import { executeWorkflow } from '../src/engine/run.js';
 import { findInvalidPlaceholders, validateWorkflow } from '../src/engine/validate.js';
-import { MAX_IMPORT_BYTES, MAX_INPUT_LENGTH, MAX_STEPS, MAX_WORKFLOWS } from '../src/limits.js';
+import {
+  MAX_IMPORT_BYTES,
+  MAX_INPUT_LENGTH,
+  MAX_STEPS,
+  MAX_WORKFLOWS,
+} from '../src/utils/limits.js';
 import {
   createInitialState,
   isDirty,

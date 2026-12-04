@@ -1,9 +1,9 @@
 import { useRef } from 'react';
 import { AlertTriangle, ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { ACTION_META, CONDITION_FIELDS, FORMAT_MODES } from '../engine/actions.js';
-import { ACTION_ICONS } from './actionIcons.js';
-import { inputClass, LABEL } from './styles.js';
-import { CharCount, FieldError, IconButton, Required } from './ui.jsx';
+import { ACTION_ICONS } from './shared/actionIcons.js';
+import { inputClass, LABEL } from './shared/styles.js';
+import { CharCount, FieldError, IconButton, Required } from './shared/ui.jsx';
 
 const BODY_PLACEHOLDER = /\{\{\s*body\s*\}\}/;
 

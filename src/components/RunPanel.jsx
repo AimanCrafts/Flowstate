@@ -1,7 +1,7 @@
 import { ArrowRight, Bell, CheckSquare, PauseCircle, Play, RefreshCw, XCircle } from 'lucide-react';
 import { ACTION_META } from '../engine/actions.js';
-import { BUTTON, inputClass, LABEL, PANEL, SECTION_LABEL, STICKY_PANEL } from './styles.js';
-import { CharCount, FieldError, Kbd, StatusBadge } from './ui.jsx';
+import { BUTTON, inputClass, LABEL, PANEL, SECTION_LABEL, STICKY_PANEL } from './shared/styles.js';
+import { CharCount, FieldError, Kbd, StatusBadge } from './shared/ui.jsx';
 
 const EXAMPLES = Object.freeze({
   manual: [

@@ -68,17 +68,24 @@ React 18, Vite, Tailwind CSS 4 and plain JavaScript. State lives in a single `us
 
 ```text
 src/
-  App.jsx                 Layout, persistence, shortcuts, focus handling
+  App.jsx                  Layout, persistence, shortcuts, focus handling
+  main.jsx                 App entry point
+  index.css                Tailwind CSS styles
+  storage.js               localStorage load/save, JSON import/export
+  components/              Sidebar, Builder, StepCard, RunPanel, JsonModal, Toast
+    shared/                Shared UI primitives, styles, action icons
+  data/templates.js        Ready-made templates
   engine/
-    actions.js            The four built-in actions
-    validate.js           Pre-run and pre-save validation
-    run.js                Runs steps in order on a copy of the input
-  state/workflowReducer.js  Reducer and selectors (no side effects)
-  storage.js              localStorage load/save, JSON import/export
-  data/templates.js       Ready-made templates
-  components/             Sidebar, Builder, StepCard, RunPanel, JsonModal, Toast
-tests/flowstate.test.js   Vitest suite
-vercel.json               Security headers
+    actions.js             The four built-in actions
+    validate.js            Pre-run and pre-save validation
+    run.js                 Runs steps in order on a copy of the input
+  state/workflowReducer.js Reducer and selectors (no side effects)
+  utils/
+    ids.js                 Unique ID generator
+    limits.js              Workflow, step, input length, and import caps
+tests/flowstate.test.js    Vitest suite
+docs/screenshots/          README UI screenshots
+vercel.json                Security headers
 ```
 
 The engine, validation and reducer are plain functions with no DOM access, so they are tested directly. `localStorage` is written by one effect in `App.jsx`, and only when the saved list changes (Save, Delete, Undo, Import), never on keystrokes.

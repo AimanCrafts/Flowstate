@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Copy, Download, Upload, X } from 'lucide-react';
-import { MAX_IMPORT_BYTES } from '../limits.js';
+import { MAX_IMPORT_BYTES } from '../utils/limits.js';
 import { exportWorkflowJson, parseImportedWorkflowJson } from '../storage.js';
-import { BUTTON, LABEL } from './styles.js';
-import { FieldError } from './ui.jsx';
+import { BUTTON, LABEL } from './shared/styles.js';
+import { FieldError } from './shared/ui.jsx';
 
 function Modal({ titleId, title, onClose, children }) {
   const dialogRef = useRef(null);

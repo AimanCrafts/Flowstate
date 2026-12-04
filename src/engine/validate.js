@@ -1,4 +1,4 @@
-import { MAX_INPUT_LENGTH, MAX_STEPS, MAX_WORKFLOWS, formatCount } from '../limits.js';
+import { MAX_INPUT_LENGTH, MAX_STEPS, MAX_WORKFLOWS, formatCount } from '../utils/limits.js';
 import { ACTION_META, FORMAT_MODE_VALUES, isKnownAction } from './actions.js';
 
 export const TRIGGERS = Object.freeze([

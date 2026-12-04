@@ -6,7 +6,7 @@ import {
   validateWorkflow,
   validateWorkflowForSave,
 } from '../engine/validate.js';
-import { MAX_STEPS, MAX_WORKFLOWS } from '../limits.js';
+import { MAX_STEPS, MAX_WORKFLOWS } from '../utils/limits.js';
 
 const EMPTY_INPUT = Object.freeze({ title: '', body: '' });
 const snapshot = (workflow) => JSON.stringify(workflow);

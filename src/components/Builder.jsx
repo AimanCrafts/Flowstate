@@ -1,11 +1,11 @@
 import { CheckCircle2, CircleDashed, CircleDot, Download, Save, Trash2 } from 'lucide-react';
 import { ACTION_META, ACTION_TYPES } from '../engine/actions.js';
 import { TRIGGERS } from '../engine/validate.js';
-import { MAX_STEPS } from '../limits.js';
-import { ACTION_ICONS } from './actionIcons.js';
+import { MAX_STEPS } from '../utils/limits.js';
+import { ACTION_ICONS } from './shared/actionIcons.js';
 import StepCard from './StepCard.jsx';
-import { BUTTON, inputClass, LABEL, PANEL, SECTION_LABEL } from './styles.js';
-import { CharCount, FieldError, Kbd, Required } from './ui.jsx';
+import { BUTTON, inputClass, LABEL, PANEL, SECTION_LABEL } from './shared/styles.js';
+import { CharCount, FieldError, Kbd, Required } from './shared/ui.jsx';
 
 function SaveState({ saved, dirty }) {
   if (saved && !dirty) {

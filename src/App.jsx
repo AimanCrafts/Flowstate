@@ -7,7 +7,7 @@ import Sidebar from './components/Sidebar.jsx';
 import Toast from './components/Toast.jsx';
 import { createBlankWorkflow, instantiateTemplate } from './data/templates.js';
 import { ACTION_META } from './engine/actions.js';
-import { createId } from './ids.js';
+import { createId } from './utils/ids.js';
 import {
   createInitialState,
   isDirty,

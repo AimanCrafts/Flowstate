@@ -1,8 +1,8 @@
 import { Lock, PauseCircle, Plus, Trash2, Upload } from 'lucide-react';
 import { WORKFLOW_TEMPLATES } from '../data/templates.js';
 import { ACTION_META } from '../engine/actions.js';
-import { MAX_WORKFLOWS } from '../limits.js';
-import { BUTTON, PANEL, SECTION_LABEL, STICKY_PANEL } from './styles.js';
+import { MAX_WORKFLOWS } from '../utils/limits.js';
+import { BUTTON, PANEL, SECTION_LABEL, STICKY_PANEL } from './shared/styles.js';
 
 const TRIGGER_NAMES = { manual: 'Manual', sample_record: 'Sample record' };
 

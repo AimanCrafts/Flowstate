@@ -1,4 +1,4 @@
-import { createId } from '../ids.js';
+import { createId } from '../utils/ids.js';
 import { actions, cloneContext } from './actions.js';
 import { describeAction, sortSteps, validateSampleInput, validateWorkflow } from './validate.js';
 

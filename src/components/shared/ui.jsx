@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, MinusCircle, OctagonX, XCircle } from 'lucide-react';
-import { MAX_INPUT_LENGTH, formatCount } from '../limits.js';
+import { MAX_INPUT_LENGTH, formatCount } from '../../utils/limits.js';
 
 const STATUS = Object.freeze({
   success: {

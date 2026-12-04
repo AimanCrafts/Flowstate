@@ -1,4 +1,4 @@
-import { createId } from '../ids.js';
+import { createId } from '../utils/ids.js';
 
 export const WORKFLOW_TEMPLATES = Object.freeze([
   {

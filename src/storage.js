@@ -1,13 +1,13 @@
 import { ACTION_META, FORMAT_MODE_VALUES, isKnownAction } from './engine/actions.js';
 import { sortSteps, VALID_TRIGGERS } from './engine/validate.js';
-import { createId } from './ids.js';
+import { createId } from './utils/ids.js';
 import {
   MAX_IMPORT_BYTES,
   MAX_INPUT_LENGTH,
   MAX_STEPS,
   MAX_WORKFLOWS,
   formatCount,
-} from './limits.js';
+} from './utils/limits.js';
 
 export const STORAGE_KEY = 'flowstate.workflows.v1';
 export const LAST_OPENED_KEY = 'flowstate.lastOpened.v1';
