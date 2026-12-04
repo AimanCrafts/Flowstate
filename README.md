@@ -15,7 +15,7 @@ FlowState runs entirely in the browser. You name a workflow, pick a trigger, cha
 
 ## Features
 
-- **Workflows:** create, edit, save, delete (with undo), and reload from `localStorage`.
+- **Workflows:** create, edit, save, delete (with undo), and reload from `localStorage`. Saved workflows sync across open tabs, and the last opened one is remembered.
 - **Triggers:** _Manual run_ (one text input, used as `{{title}}`) and _New sample record_ (title and body).
 - **Actions:**
   - _Format title_: trims, then applies Trim only, UPPERCASE or Title Case. Fails if the title is empty.
@@ -27,7 +27,16 @@ FlowState runs entirely in the browser. You name a workflow, pick a trigger, cha
 - **Step reordering** with up and down buttons.
 - **Templates:** _Note to task_ and _Urgent filter_.
 - **JSON import and export**, with strict checks on imported files.
-- **Shortcuts:** Ctrl+S saves, Ctrl+Enter runs.
+- **Quick testing:** one-click _Try_ chips fill sample input and run it. A banner warns when results are out of date.
+- **Placeholder buttons:** insert `{{title}}` or `{{body}}` at the cursor. A warning appears if `{{body}}` is used with _Manual run_.
+- **Shortcuts:** Ctrl+S (or Cmd+S) saves, Ctrl+Enter (or Cmd+Enter) runs.
+
+### Layout and accessibility
+
+- Three columns on desktop; a stacked layout with a quick-jump bar (Workflows, Build, Run) on mobile.
+- Labelled inputs with linked error messages, and statuses shown with both icon and text.
+- Focus follows steps as you add, reorder or remove them.
+- Native `<dialog>` modals, and live announcements for run results and notices.
 
 ### Screenshots
 
@@ -67,7 +76,19 @@ Other scripts:
 
 ## Architecture
 
-React 18, Vite, Tailwind CSS 4 and plain JavaScript. State lives in a single `useReducer`. There is no backend.
+There is no backend. State lives in a single `useReducer`.
+
+| Area | Technology |
+| --- | --- |
+| Language | JavaScript (ES modules) |
+| UI | React 18, Lucide icons |
+| Styling | Tailwind CSS 4 |
+| Build | Vite 8 |
+| Validation | Hand-written |
+| Storage | `localStorage` |
+| Testing | Vitest (31 tests) |
+| Code quality | ESLint, Prettier |
+| CI and hosting | GitHub Actions, GitHub Pages |
 
 ```text
 src/
@@ -86,12 +107,14 @@ src/
   utils/
     ids.js                 Unique ID generator
     limits.js              Workflow, step, input length, and import caps
-tests/flowstate.test.js    Vitest suite
+tests/flowstate.test.js    Vitest suite (31 tests)
 docs/screenshots/          README UI screenshots
+public/favicon.svg         App icon
+.github/workflows/ci.yml   Checks and GitHub Pages deployment
 vercel.json                Security headers
 ```
 
-The engine, validation and reducer are plain functions with no DOM access, so they are tested directly. `localStorage` is written by one effect in `App.jsx`, and only when the saved list changes (Save, Delete, Undo, Import), never on keystrokes.
+The engine, validation and reducer are plain functions with no DOM access, so they are tested directly. `localStorage` is written by one effect in `App.jsx`, and saved workflows are written only when the saved list changes (Save, Delete, Undo, Import), never on keystrokes.
 
 ### Data model
 
@@ -111,12 +134,12 @@ Context  { title, body, tasks: [], notifications: [] }
 - **Limits:** 50 saved workflows, 20 steps per workflow, 5,000 characters per text field or input, and 100 KB per import. Going over a limit shows a message.
 - **Placeholders:** only `{{title}}` and `{{body}}` are replaced, in a single pass.
 - **No credentials or tracking.** No API keys, analytics or network requests. `localStorage` is not encrypted, and the app tells users not to enter passwords or personal data.
-- **Headers:** `vercel.json` sets the Content-Security-Policy, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
-- **CI:** `npm audit`, lint, format check, tests and build run on every push.
+- **Headers (Vercel only):** `vercel.json` sets a Content-Security-Policy, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. GitHub Pages does not read this file, so these headers are not configured for the live demo above.
+- **CI:** `npm audit` (fails on high severity or above), lint, format check, tests and build run on pushes and pull requests to `main`. Pushes to `main` then deploy to GitHub Pages.
 
 ## AI tools used
 
-Built with AI coding assistants: Gemini in Antigravity for the first version, and Claude Code for the UX redesign, bug fixes, tests and review.
+Planned with Claude (roadmap and build specification). Built with AI coding assistants: Gemini in Antigravity for the first version, and Claude Code for the UX redesign, bug fixes, tests and review.
 
 ## Limitations and simulated features
 
