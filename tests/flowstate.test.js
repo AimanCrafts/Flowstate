@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { WORKFLOW_TEMPLATES, instantiateTemplate } from '../src/data/templates.js';
 import { executeWorkflow } from '../src/engine/run.js';
 import { validateWorkflow } from '../src/engine/validate.js';
+import { MAX_IMPORT_BYTES, MAX_INPUT_LENGTH, MAX_STEPS, MAX_WORKFLOWS } from '../src/limits.js';
+import { createInitialState, workflowReducer } from '../src/state/workflowReducer.js';
 import {
   exportWorkflowJson,
   loadWorkflows,
@@ -175,64 +177,132 @@ describe('FlowState Acceptance Tests (Section 11)', () => {
     const loaded = loadWorkflows();
     expect(loaded.workflows).toHaveLength(1);
   });
+});
 
-  it('9. Rejects unsupported placeholders and supports {{body}} with sample_record trigger', () => {
-    const invalidWf = {
-      id: 'wf_bad_ph',
-      name: 'Bad placeholder',
-      description: '',
-      triggerType: 'manual',
-      enabled: true,
-      steps: [
-        {
-          id: 's1',
-          workflowId: 'wf_bad_ph',
-          order: 0,
-          actionType: 'notify',
-          config: { message: 'Hello {{secret}}' },
-        },
-      ],
-    };
+describe('Security, Limits & Placeholder Safety (Section 15)', () => {
+  beforeEach(() => {
+    globalThis.window = { localStorage: createMemoryStorage() };
+  });
 
-    const errs = validateWorkflow(invalidWf);
-    expect(errs.some((e) => e.field === 'message' && /unsupported placeholder/i.test(e.message))).toBe(
-      true
-    );
+  it('rejects Object prototype property names as actionType (own-property check)', () => {
+    for (const protoKey of ['toString', 'constructor', 'valueOf']) {
+      const wf = {
+        id: 'wf_proto',
+        name: 'Proto test',
+        description: '',
+        triggerType: 'manual',
+        enabled: true,
+        steps: [
+          {
+            id: 'step_1',
+            workflowId: 'wf_proto',
+            order: 0,
+            actionType: protoKey,
+            config: {},
+          },
+        ],
+      };
 
-    const recordWf = {
-      id: 'wf_rec',
-      name: 'Record notifier',
+      const errs = validateWorkflow(wf);
+      expect(errs.some((e) => e.field === 'actionType')).toBe(true);
+
+      const res = executeWorkflow(wf, { title: 'hello' });
+      expect(res.ok).toBe(false);
+    }
+  });
+
+  it('replaces {{title}} and {{body}} in a single pass without double-substitution', () => {
+    const wf = {
+      id: 'wf_single_pass',
+      name: 'Single pass',
       description: '',
       triggerType: 'sample_record',
       enabled: true,
       steps: [
         {
           id: 's1',
-          workflowId: 'wf_rec',
+          workflowId: 'wf_single_pass',
           order: 0,
-          actionType: 'condition',
-          config: { field: 'body', contains: 'invoice' },
-        },
-        {
-          id: 's2',
-          workflowId: 'wf_rec',
-          order: 1,
           actionType: 'notify',
-          config: { message: '{{title}}: {{body}}' },
+          config: { message: 'Title={{title}} | Body={{body}}' },
         },
       ],
     };
 
-    const res = executeWorkflow(recordWf, {
-      title: 'Billing',
-      body: 'Monthly invoice ready',
+    const res = executeWorkflow(wf, {
+      title: 'Literal {{body}} text',
+      body: 'Actual Body',
     });
+
     expect(res.ok).toBe(true);
-    expect(res.run.status).toBe('success');
-    expect(res.finalContext.notifications).toEqual(['Billing: Monthly invoice ready']);
+    expect(res.finalContext.notifications).toEqual([
+      'Title=Literal {{body}} text | Body=Actual Body',
+    ]);
   });
 
-  it('10. Handles corrupted localStorage gracefully and round-trips JSON export/import', () => {
+  it('strips unknown properties from imported JSON and copies only known config fields', () => {
+    const untrustedJson = JSON.stringify({
+      name: 'Imported safe',
+      triggerType: 'manual',
+      extraTopLevel: 'should-be-dropped',
+      steps: [
+        {
+          actionType: 'create_task',
+          config: {
+            taskName: 'Follow up {{title}}',
+            evilExtra: 'should-not-exist',
+          },
+        },
+      ],
+    });
+
+    const parsed = parseImportedWorkflowJson(untrustedJson);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.workflow).not.toHaveProperty('extraTopLevel');
+    expect(parsed.workflow.steps[0].config).toEqual({ taskName: 'Follow up {{title}}' });
+  });
+
+  it('enforces MAX_IMPORT_BYTES (100 KB), MAX_STEPS (20), MAX_INPUT_LENGTH (5000), and MAX_WORKFLOWS (50)', () => {
+    const hugeJson = JSON.stringify({
+      name: 'Too large',
+      triggerType: 'manual',
+      steps: [],
+      pad: 'x'.repeat(MAX_IMPORT_BYTES + 500),
+    });
+    const importRes = parseImportedWorkflowJson(hugeJson);
+    expect(importRes.ok).toBe(false);
+    expect(importRes.error).toMatch(/100 KB/i);
+
+    const tooManyStepsJson = JSON.stringify({
+      name: 'Too many steps',
+      triggerType: 'manual',
+      steps: Array.from({ length: MAX_STEPS + 1 }, () => ({
+        actionType: 'format_title',
+        config: { mode: 'trim' },
+      })),
+    });
+    const stepsRes = parseImportedWorkflowJson(tooManyStepsJson);
+    expect(stepsRes.ok).toBe(false);
+    expect(stepsRes.error).toMatch(/20-step limit/i);
+
+    const tpl = instantiateTemplate(WORKFLOW_TEMPLATES[0]);
+    const longInputRes = executeWorkflow(tpl, { title: 'a'.repeat(MAX_INPUT_LENGTH + 1) });
+    expect(longInputRes.ok).toBe(false);
+    expect(longInputRes.errors.some((e) => e.scope === 'input' && /5,000/.test(e.message))).toBe(
+      true
+    );
+
+    const fifty = Array.from({ length: MAX_WORKFLOWS + 1 }, (_, i) => ({
+      ...instantiateTemplate(WORKFLOW_TEMPLATES[0]),
+      id: `wf_${i}`,
+      name: `WF ${i}`,
+    }));
+    const saveTooMany = saveWorkflows(fifty);
+    expect(saveTooMany.ok).toBe(false);
+    expect(saveTooMany.error).toMatch(/50/);
+  });
+
+  it('round-trips JSON export/import and handles corrupted localStorage cleanly', () => {
     globalThis.window.localStorage.setItem('flowstate.workflows.v1', '{not valid json');
     const corrupted = loadWorkflows();
     expect(corrupted.workflows).toEqual([]);
@@ -244,5 +314,56 @@ describe('FlowState Acceptance Tests (Section 11)', () => {
     expect(imported.ok).toBe(true);
     expect(imported.workflow.name).toBe(tpl.name);
     expect(imported.workflow.steps).toHaveLength(3);
+  });
+});
+
+describe('workflowReducer State & UX Flows (Section 14 & 16)', () => {
+  beforeEach(() => {
+    globalThis.window = { localStorage: createMemoryStorage() };
+  });
+
+  it('supports template loading, running, stale-run detection, reordering, save, delete, and undo delete', () => {
+    let state = createInitialState({ workflows: [], warning: null });
+
+    // Load template
+    state = workflowReducer(state, {
+      type: 'LOAD_TEMPLATE',
+      template: WORKFLOW_TEMPLATES[0],
+    });
+    expect(state.draftWorkflow.steps).toHaveLength(3);
+    expect(state.sampleInput.title).toBe('  meeting notes  ');
+
+    // Run workflow
+    state = workflowReducer(state, { type: 'RUN_WORKFLOW' });
+    expect(state.lastRunResult?.ok).toBe(true);
+    expect(state.isResultStale).toBe(false);
+    expect(state.simulatedTasks).toEqual([{ name: 'Review Meeting Notes', done: false }]);
+
+    // Toggle task
+    state = workflowReducer(state, { type: 'TOGGLE_TASK', index: 0 });
+    expect(state.simulatedTasks[0].done).toBe(true);
+
+    // Edit after run flags result stale
+    state = workflowReducer(state, { type: 'MOVE_STEP', index: 1, direction: 1 });
+    expect(state.isResultStale).toBe(true);
+    expect(state.draftWorkflow.steps.map((s) => s.actionType)).toEqual([
+      'format_title',
+      'notify',
+      'create_task',
+    ]);
+
+    // Save workflow
+    state = workflowReducer(state, { type: 'SAVE_WORKFLOW' });
+    expect(state.savedWorkflows).toHaveLength(1);
+    const savedId = state.savedWorkflows[0].id;
+
+    // Delete and Undo Delete
+    state = workflowReducer(state, { type: 'DELETE_WORKFLOW', workflowId: savedId });
+    expect(state.savedWorkflows).toHaveLength(0);
+    expect(state.notice?.canUndoDelete).toBe(true);
+
+    state = workflowReducer(state, { type: 'UNDO_DELETE' });
+    expect(state.savedWorkflows).toHaveLength(1);
+    expect(state.savedWorkflows[0].id).toBe(savedId);
   });
 });

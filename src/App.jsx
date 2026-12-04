@@ -1,45 +1,54 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { AlertCircle, ShieldCheck, Workflow } from 'lucide-react';
 import Builder from './components/Builder.jsx';
 import { ExportModal, ImportModal } from './components/JsonModal.jsx';
 import RunPanel from './components/RunPanel.jsx';
 import Sidebar from './components/Sidebar.jsx';
-import { createBlankWorkflow, instantiateTemplate } from './data/templates.js';
-import { ACTION_META } from './engine/actions.js';
-import { executeWorkflow } from './engine/run.js';
-import { loadWorkflows, saveWorkflows } from './storage.js';
-import { MAX_STEPS } from './limits.js';
-
-function createStepId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `step_${crypto.randomUUID()}`;
-  }
-  return `step_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
+import { createInitialState, workflowReducer } from './state/workflowReducer.js';
+import { loadWorkflows } from './storage.js';
 
 export default function App() {
-  const initialLoad = useMemo(() => loadWorkflows(), []);
-
-  const [savedWorkflows, setSavedWorkflows] = useState(initialLoad.workflows);
-  const [storageWarning, setStorageWarning] = useState(initialLoad.warning);
-  const [draftWorkflow, setDraftWorkflow] = useState(() =>
-    initialLoad.workflows.length > 0 ? structuredClone(initialLoad.workflows[0]) : createBlankWorkflow()
+  const [state, dispatch] = useReducer(workflowReducer, null, () =>
+    createInitialState(loadWorkflows())
   );
-
-  const [sampleInput, setSampleInput] = useState({ title: '', body: '' });
-  const [validationErrors, setValidationErrors] = useState([]);
-  const [lastRunResult, setLastRunResult] = useState(null);
-  const [simulatedTasks, setSimulatedTasks] = useState([]);
-  const [saveNotice, setSaveNotice] = useState(null);
 
   const [showExportModal, setShowExportModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
 
+  const {
+    savedWorkflows,
+    storageWarning,
+    draftWorkflow,
+    sampleInput,
+    builderErrors,
+    runErrors,
+    lastRunResult,
+    isResultStale,
+    simulatedTasks,
+    notice,
+  } = state;
+
   useEffect(() => {
-    if (!saveNotice) return undefined;
-    const timer = setTimeout(() => setSaveNotice(null), 3500);
+    if (!notice || notice.canUndoDelete) return undefined;
+    const timer = setTimeout(() => dispatch({ type: 'DISMISS_NOTICE' }), 4000);
     return () => clearTimeout(timer);
-  }, [saveNotice]);
+  }, [notice]);
+
+  // Keyboard shortcuts: Ctrl/Cmd+S to save, Ctrl/Cmd+Enter to run
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        dispatch({ type: 'SAVE_WORKFLOW' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        dispatch({ type: 'RUN_WORKFLOW' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const savedMatch = savedWorkflows.find((wf) => wf.id === draftWorkflow.id);
   const isSavedInStorage = Boolean(savedMatch);
@@ -49,186 +58,14 @@ export default function App() {
       draftWorkflow.description.trim() !== '' ||
       draftWorkflow.steps.length > 0;
 
-  const resetRunState = () => {
-    setValidationErrors([]);
-    setLastRunResult(null);
-    setSimulatedTasks([]);
-  };
-
-  const handleSelectWorkflow = (workflowId) => {
-    const found = savedWorkflows.find((wf) => wf.id === workflowId);
-    if (!found) return;
-    setDraftWorkflow(structuredClone(found));
-    setSaveNotice(null);
-    resetRunState();
-  };
-
-  const handleNewWorkflow = () => {
-    setDraftWorkflow(createBlankWorkflow());
-    setSampleInput({ title: '', body: '' });
-    setSaveNotice(null);
-    resetRunState();
-  };
-
-  const handleLoadTemplate = (template) => {
-    const wf = instantiateTemplate(template);
-    setDraftWorkflow(wf);
-    setSampleInput({ ...(template.defaultSampleInput || { title: '', body: '' }) });
-    setSaveNotice({
-      type: 'success',
-      text: `Loaded "${template.name}" template. Edit, save, or click Run workflow to test it.`,
-    });
-    resetRunState();
-  };
-
-  const handleChangeWorkflow = (patch) => {
-    setDraftWorkflow((prev) => ({ ...prev, ...patch }));
-    setValidationErrors([]);
-  };
-
-  const handleAddStep = (actionType) => {
-    const meta = Object.hasOwn(ACTION_META, actionType) ? ACTION_META[actionType] : null;
-    if (!meta) return;
-    if (draftWorkflow.steps.length >= MAX_STEPS) {
-      setSaveNotice({ type: 'error', text: `A workflow can contain up to ${MAX_STEPS} steps.` });
-      return;
+  const handleFocusStep = (stepId, field) => {
+    const targetInput = document.getElementById(`step-${stepId}-${field}`);
+    const targetCard = document.getElementById(`step-card-${stepId}`);
+    if (targetCard && typeof targetCard.scrollIntoView === 'function') {
+      targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-    setDraftWorkflow((prev) => {
-      const nextStep = {
-        id: createStepId(),
-        workflowId: prev.id,
-        order: prev.steps.length,
-        actionType,
-        config: { ...meta.defaultConfig },
-      };
-      return {
-        ...prev,
-        steps: [...prev.steps, nextStep],
-      };
-    });
-    setValidationErrors([]);
-  };
-
-  const handleUpdateStepConfig = (stepId, configPatch) => {
-    setDraftWorkflow((prev) => ({
-      ...prev,
-      steps: prev.steps.map((step) =>
-        step.id === stepId
-          ? { ...step, config: { ...step.config, ...configPatch } }
-          : step
-      ),
-    }));
-    setValidationErrors([]);
-  };
-
-  const handleMoveStep = (index, direction) => {
-    setDraftWorkflow((prev) => {
-      const ordered = [...prev.steps].sort((a, b) => a.order - b.order);
-      const targetIndex = index + direction;
-      if (targetIndex < 0 || targetIndex >= ordered.length) return prev;
-      const [moved] = ordered.splice(index, 1);
-      ordered.splice(targetIndex, 0, moved);
-      const reindexed = ordered.map((step, idx) => ({ ...step, order: idx }));
-      return { ...prev, steps: reindexed };
-    });
-    setValidationErrors([]);
-  };
-
-  const handleRemoveStep = (stepId) => {
-    setDraftWorkflow((prev) => {
-      const remaining = prev.steps
-        .filter((step) => step.id !== stepId)
-        .sort((a, b) => a.order - b.order)
-        .map((step, idx) => ({ ...step, order: idx }));
-      return { ...prev, steps: remaining };
-    });
-    setValidationErrors([]);
-  };
-
-  const handleSaveWorkflow = () => {
-    if (!draftWorkflow.name.trim()) {
-      setValidationErrors([
-        {
-          scope: 'workflow',
-          field: 'name',
-          message: 'Workflow name is required before saving.',
-        },
-      ]);
-      setSaveNotice({ type: 'error', text: 'Enter a workflow name before saving.' });
-      return;
-    }
-
-    const normalizedToSave = {
-      ...draftWorkflow,
-      steps: [...draftWorkflow.steps]
-        .sort((a, b) => a.order - b.order)
-        .map((step, idx) => ({ ...step, workflowId: draftWorkflow.id, order: idx })),
-    };
-
-    const exists = savedWorkflows.some((wf) => wf.id === normalizedToSave.id);
-    const nextList = exists
-      ? savedWorkflows.map((wf) => (wf.id === normalizedToSave.id ? normalizedToSave : wf))
-      : [normalizedToSave, ...savedWorkflows];
-
-    const result = saveWorkflows(nextList);
-    if (!result.ok) {
-      setSaveNotice({ type: 'error', text: result.error });
-      return;
-    }
-
-    setSavedWorkflows(nextList);
-    setDraftWorkflow(structuredClone(normalizedToSave));
-    setStorageWarning(null);
-    setSaveNotice({ type: 'success', text: `Saved "${normalizedToSave.name}" to browser storage.` });
-  };
-
-  const handleDeleteWorkflow = (workflowId) => {
-    const nextList = savedWorkflows.filter((wf) => wf.id !== workflowId);
-    const result = saveWorkflows(nextList);
-    if (!result.ok) {
-      setSaveNotice({ type: 'error', text: result.error });
-      return;
-    }
-
-    setSavedWorkflows(nextList);
-    if (draftWorkflow.id === workflowId) {
-      setDraftWorkflow(nextList.length > 0 ? structuredClone(nextList[0]) : createBlankWorkflow());
-      resetRunState();
-    }
-    setSaveNotice({ type: 'success', text: 'Workflow deleted.' });
-  };
-
-  const handleRunWorkflow = () => {
-    const result = executeWorkflow(draftWorkflow, sampleInput);
-    if (!result.ok) {
-      setValidationErrors(result.errors);
-      setLastRunResult(null);
-      setSimulatedTasks([]);
-      return;
-    }
-
-    setValidationErrors([]);
-    setLastRunResult(result);
-    setSimulatedTasks(result.finalContext.tasks.map((t) => ({ ...t })));
-  };
-
-  const handleToggleTask = (index) => {
-    setSimulatedTasks((prev) =>
-      prev.map((task, i) => (i === index ? { ...task, done: !task.done } : task))
-    );
-  };
-
-  const handleImportWorkflow = (importedWorkflow) => {
-    const nextList = [importedWorkflow, ...savedWorkflows];
-    const saveResult = saveWorkflows(nextList);
-    setDraftWorkflow(structuredClone(importedWorkflow));
-    setShowImportModal(false);
-    resetRunState();
-    if (saveResult.ok) {
-      setSavedWorkflows(nextList);
-      setSaveNotice({ type: 'success', text: `Imported and saved "${importedWorkflow.name}".` });
-    } else {
-      setSaveNotice({ type: 'error', text: `${saveResult.error} The imported workflow is open as an unsaved draft.` });
+    if (targetInput && typeof targetInput.focus === 'function') {
+      targetInput.focus();
     }
   };
 
@@ -243,16 +80,49 @@ export default function App() {
             <div>
               <h1 className="text-base font-bold tracking-tight text-slate-900">FlowState</h1>
               <p className="text-xs text-slate-500">
-                Lightweight browser workflow builder — connect triggers and actions in plain English
+                Lightweight browser workflow builder — connect triggers and actions without code
               </p>
             </div>
           </div>
 
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-            Sandboxed built-in actions • Local storage only
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="hidden text-[11px] text-slate-400 sm:inline">
+              Shortcuts: <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">Ctrl+S</kbd>{' '}
+              save •{' '}
+              <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">Ctrl+Enter</kbd>{' '}
+              run
+            </span>
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              Sandboxed actions • Local storage only
+            </div>
           </div>
         </div>
+
+        {/* Mobile quick-jump navigation (stacked layout preserved) */}
+        <nav
+          aria-label="Quick section jump"
+          className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-xs font-medium lg:hidden"
+        >
+          <a
+            href="#sidebar-panel"
+            className="rounded-lg bg-white px-2.5 py-1 text-slate-700 ring-1 ring-slate-200"
+          >
+            1. Workflows
+          </a>
+          <a
+            href="#builder-panel"
+            className="rounded-lg bg-white px-2.5 py-1 text-slate-700 ring-1 ring-slate-200"
+          >
+            2. Builder
+          </a>
+          <a
+            href="#run-panel"
+            className="rounded-lg bg-white px-2.5 py-1 text-slate-700 ring-1 ring-slate-200"
+          >
+            3. Test &amp; Run
+          </a>
+        </nav>
       </header>
 
       {storageWarning && (
@@ -268,14 +138,18 @@ export default function App() {
       )}
 
       <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)_390px]">
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)_410px]">
           <Sidebar
             workflows={savedWorkflows}
             activeWorkflowId={draftWorkflow.id}
-            onSelectWorkflow={handleSelectWorkflow}
-            onNewWorkflow={handleNewWorkflow}
-            onLoadTemplate={handleLoadTemplate}
-            onDeleteWorkflow={handleDeleteWorkflow}
+            onSelectWorkflow={(workflowId) =>
+              dispatch({ type: 'SELECT_WORKFLOW', workflowId })
+            }
+            onNewWorkflow={() => dispatch({ type: 'NEW_WORKFLOW' })}
+            onLoadTemplate={(template) => dispatch({ type: 'LOAD_TEMPLATE', template })}
+            onDeleteWorkflow={(workflowId) =>
+              dispatch({ type: 'DELETE_WORKFLOW', workflowId })
+            }
             onOpenImport={() => setShowImportModal(true)}
           />
 
@@ -283,27 +157,39 @@ export default function App() {
             workflow={draftWorkflow}
             isSavedInStorage={isSavedInStorage}
             hasUnsavedChanges={hasUnsavedChanges}
-            saveNotice={saveNotice}
-            errors={validationErrors}
-            onChangeWorkflow={handleChangeWorkflow}
-            onAddStep={handleAddStep}
-            onUpdateStepConfig={handleUpdateStepConfig}
-            onMoveStep={handleMoveStep}
-            onRemoveStep={handleRemoveStep}
-            onSave={handleSaveWorkflow}
-            onDelete={() => handleDeleteWorkflow(draftWorkflow.id)}
+            notice={notice}
+            errors={builderErrors}
+            onChangeWorkflow={(patch) => dispatch({ type: 'UPDATE_WORKFLOW', patch })}
+            onAddStep={(actionType) => dispatch({ type: 'ADD_STEP', actionType })}
+            onUpdateStepConfig={(stepId, patch) =>
+              dispatch({ type: 'UPDATE_STEP_CONFIG', stepId, patch })
+            }
+            onMoveStep={(index, direction) =>
+              dispatch({ type: 'MOVE_STEP', index, direction })
+            }
+            onRemoveStep={(stepId) => dispatch({ type: 'REMOVE_STEP', stepId })}
+            onSave={() => dispatch({ type: 'SAVE_WORKFLOW' })}
+            onDelete={() =>
+              dispatch({ type: 'DELETE_WORKFLOW', workflowId: draftWorkflow.id })
+            }
+            onUndoDelete={() => dispatch({ type: 'UNDO_DELETE' })}
+            onDismissNotice={() => dispatch({ type: 'DISMISS_NOTICE' })}
             onOpenExport={() => setShowExportModal(true)}
           />
 
           <RunPanel
             workflow={draftWorkflow}
             sampleInput={sampleInput}
-            onChangeSampleInput={(patch) => setSampleInput((prev) => ({ ...prev, ...patch }))}
-            onRun={handleRunWorkflow}
-            validationErrors={validationErrors}
+            onChangeSampleInput={(patch) =>
+              dispatch({ type: 'UPDATE_SAMPLE_INPUT', patch })
+            }
+            onRun={() => dispatch({ type: 'RUN_WORKFLOW' })}
+            validationErrors={runErrors}
             lastRunResult={lastRunResult}
+            isResultStale={isResultStale}
             simulatedTasks={simulatedTasks}
-            onToggleTask={handleToggleTask}
+            onToggleTask={(index) => dispatch({ type: 'TOGGLE_TASK', index })}
+            onFocusStep={handleFocusStep}
           />
         </div>
       </main>
@@ -314,7 +200,10 @@ export default function App() {
 
       {showImportModal && (
         <ImportModal
-          onImport={handleImportWorkflow}
+          onImport={(workflow) => {
+            dispatch({ type: 'IMPORT_WORKFLOW', workflow });
+            setShowImportModal(false);
+          }}
           onClose={() => setShowImportModal(false)}
         />
       )}

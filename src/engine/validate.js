@@ -1,4 +1,5 @@
-import { ACTION_META, FORMAT_MODES, hasOwnAction } from './actions.js';
+import { MAX_INPUT_LENGTH, MAX_STEPS, MAX_WORKFLOWS } from '../limits.js';
+import { ACTION_META, FORMAT_MODES, hasActionMeta } from './actions.js';
 
 export const VALID_TRIGGERS = ['manual', 'sample_record'];
 const ALLOWED_PLACEHOLDERS = new Set(['title', 'body']);
@@ -14,7 +15,6 @@ export function findInvalidPlaceholders(value) {
   if (typeof value !== 'string') return [];
   const invalid = [];
 
-  // Check well-formed {{...}} tokens
   const matches = value.matchAll(/\{\{([^}]*)\}\}/g);
   for (const match of matches) {
     const token = match[1].trim();
@@ -23,7 +23,6 @@ export function findInvalidPlaceholders(value) {
     }
   }
 
-  // Check for unclosed {{ or stray }} outside valid tokens
   const stripped = value.replace(/\{\{[^}]*\}\}/g, '');
   if (stripped.includes('{{') || stripped.includes('}}')) {
     invalid.push('unclosed brace syntax');
@@ -33,10 +32,111 @@ export function findInvalidPlaceholders(value) {
 }
 
 /**
+ * Checks whether a workflow uses {{body}} anywhere in its steps.
+ * Helpful for UX tips when triggerType is "manual".
+ * @param {object} workflow
+ * @returns {boolean}
+ */
+export function workflowUsesBodyPlaceholder(workflow) {
+  if (!Array.isArray(workflow?.steps)) return false;
+  return workflow.steps.some((step) => {
+    const text =
+      step?.actionType === 'create_task'
+        ? step?.config?.taskName
+        : step?.actionType === 'notify'
+          ? step?.config?.message
+          : '';
+    return typeof text === 'string' && /\{\{\s*body\s*\}\}/.test(text);
+  });
+}
+
+/**
+ * Validates sample inputs against security length limits.
+ * @param {string} triggerType
+ * @param {{ title?: string, body?: string }} sampleInput
+ */
+export function validateSampleInput(triggerType, sampleInput = {}) {
+  const errors = [];
+  const title = typeof sampleInput?.title === 'string' ? sampleInput.title : '';
+  const body = typeof sampleInput?.body === 'string' ? sampleInput.body : '';
+
+  if (title.length > MAX_INPUT_LENGTH) {
+    errors.push({
+      scope: 'input',
+      field: 'title',
+      message: `Sample title exceeds the ${MAX_INPUT_LENGTH.toLocaleString()}-character limit (${title.length.toLocaleString()} chars).`,
+    });
+  }
+
+  if (triggerType === 'sample_record' && body.length > MAX_INPUT_LENGTH) {
+    errors.push({
+      scope: 'input',
+      field: 'body',
+      message: `Sample body exceeds the ${MAX_INPUT_LENGTH.toLocaleString()}-character limit (${body.length.toLocaleString()} chars).`,
+    });
+  }
+
+  return errors;
+}
+
+/**
+ * Validates workflow fields before saving to localStorage.
+ * @param {object} workflow
+ * @param {number} savedCount
+ * @param {boolean} isExisting
+ */
+export function validateWorkflowForSave(workflow, savedCount, isExisting) {
+  const errors = [];
+  const name = typeof workflow?.name === 'string' ? workflow.name : '';
+  const description = typeof workflow?.description === 'string' ? workflow.description : '';
+  const steps = Array.isArray(workflow?.steps) ? workflow.steps : [];
+
+  if (!name.trim()) {
+    errors.push({
+      scope: 'workflow',
+      field: 'name',
+      message: 'Workflow name is required before saving.',
+    });
+  } else if (name.length > MAX_INPUT_LENGTH) {
+    errors.push({
+      scope: 'workflow',
+      field: 'name',
+      message: `Workflow name cannot exceed ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
+    });
+  }
+
+  if (description.length > MAX_INPUT_LENGTH) {
+    errors.push({
+      scope: 'workflow',
+      field: 'description',
+      message: `Description cannot exceed ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
+    });
+  }
+
+  if (steps.length > MAX_STEPS) {
+    errors.push({
+      scope: 'workflow',
+      field: 'steps',
+      message: `Workflows are limited to ${MAX_STEPS} steps (currently ${steps.length}).`,
+    });
+  }
+
+  if (!isExisting && savedCount >= MAX_WORKFLOWS) {
+    errors.push({
+      scope: 'workflow',
+      field: 'limit',
+      message: `Saved workflow limit reached (${MAX_WORKFLOWS}). Delete an old workflow or export JSON first.`,
+    });
+  }
+
+  return errors;
+}
+
+/**
  * Validates a workflow and its ordered steps before running.
  * Returns an array of structured validation errors.
  * @param {object} workflow
- * @returns {Array<{scope: 'workflow'|'step', stepId?: string, stepNumber?: number, field: string, message: string}>}
+ * @returns {Array<{scope: 'workflow'|'step'|'input', stepId?: string, stepNumber?: number, field: string, message: string}>}
  */
 export function validateWorkflow(workflow) {
   const errors = [];
@@ -55,6 +155,20 @@ export function validateWorkflow(workflow) {
       scope: 'workflow',
       field: 'name',
       message: 'Workflow name is required.',
+    });
+  } else if (workflow.name.length > MAX_INPUT_LENGTH) {
+    errors.push({
+      scope: 'workflow',
+      field: 'name',
+      message: `Workflow name cannot exceed ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
+    });
+  }
+
+  if (typeof workflow.description === 'string' && workflow.description.length > MAX_INPUT_LENGTH) {
+    errors.push({
+      scope: 'workflow',
+      field: 'description',
+      message: `Description cannot exceed ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
     });
   }
 
@@ -79,11 +193,18 @@ export function validateWorkflow(workflow) {
     return errors;
   }
 
+  if (steps.length > MAX_STEPS) {
+    errors.push({
+      scope: 'workflow',
+      field: 'steps',
+      message: `Workflows are limited to ${MAX_STEPS} steps (currently ${steps.length}).`,
+    });
+  }
+
   steps.forEach((step, index) => {
     const stepNumber = index + 1;
-    const meta = hasOwnAction(step?.actionType) ? ACTION_META[step.actionType] : null;
 
-    if (!meta) {
+    if (!hasActionMeta(step?.actionType)) {
       errors.push({
         scope: 'step',
         stepId: step?.id,
@@ -94,6 +215,7 @@ export function validateWorkflow(workflow) {
       return;
     }
 
+    const meta = ACTION_META[step.actionType];
     const stepPrefix = `Step ${stepNumber} (${meta.label})`;
     const config = step.config && typeof step.config === 'object' ? step.config : {};
 
@@ -117,6 +239,14 @@ export function validateWorkflow(workflow) {
           field: 'taskName',
           message: `${stepPrefix} — Task name is required.`,
         });
+      } else if (taskName.length > MAX_INPUT_LENGTH) {
+        errors.push({
+          scope: 'step',
+          stepId: step.id,
+          stepNumber,
+          field: 'taskName',
+          message: `${stepPrefix} — Task name cannot exceed ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
+        });
       } else {
         const bad = findInvalidPlaceholders(taskName);
         if (bad.length > 0) {
@@ -138,6 +268,14 @@ export function validateWorkflow(workflow) {
           stepNumber,
           field: 'message',
           message: `${stepPrefix} — Notification message is required.`,
+        });
+      } else if (message.length > MAX_INPUT_LENGTH) {
+        errors.push({
+          scope: 'step',
+          stepId: step.id,
+          stepNumber,
+          field: 'message',
+          message: `${stepPrefix} — Notification message cannot exceed ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
         });
       } else {
         const bad = findInvalidPlaceholders(message);
@@ -169,6 +307,14 @@ export function validateWorkflow(workflow) {
           stepNumber,
           field: 'contains',
           message: `${stepPrefix} — Match text is required.`,
+        });
+      } else if (contains.length > MAX_INPUT_LENGTH) {
+        errors.push({
+          scope: 'step',
+          stepId: step.id,
+          stepNumber,
+          field: 'contains',
+          message: `${stepPrefix} — Match text cannot exceed ${MAX_INPUT_LENGTH.toLocaleString()} characters.`,
         });
       }
     }

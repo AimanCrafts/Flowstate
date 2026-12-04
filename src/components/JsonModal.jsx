@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, Copy, Download, Upload, X } from 'lucide-react';
-import { exportWorkflowJson, parseImportedWorkflowJson } from '../storage.js';
 import { MAX_IMPORT_BYTES } from '../limits.js';
+import { exportWorkflowJson, parseImportedWorkflowJson } from '../storage.js';
 
 export function ExportModal({ workflow, onClose }) {
   const [copied, setCopied] = useState(false);
@@ -97,8 +97,9 @@ export function ImportModal({ onImport, onClose }) {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > MAX_IMPORT_BYTES) {
-      setError('Import files must be 100 KB or smaller.');
-      e.target.value = '';
+      setError(
+        `File "${file.name}" is ${(file.size / 1024).toFixed(1)} KB, exceeding the ${MAX_IMPORT_BYTES / 1024} KB limit.`
+      );
       return;
     }
     try {
@@ -132,9 +133,15 @@ export function ImportModal({ onImport, onClose }) {
         className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h3 id="import-modal-title" className="text-sm font-bold text-slate-900">
-            Import workflow JSON
-          </h3>
+          <div>
+            <h3 id="import-modal-title" className="text-sm font-bold text-slate-900">
+              Import workflow JSON
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Max {MAX_IMPORT_BYTES / 1024} KB per import. Invalid files keep your existing data
+              safe.
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -166,7 +173,6 @@ export function ImportModal({ onImport, onClose }) {
             <textarea
               id="import-json-text"
               rows={7}
-              maxLength={MAX_IMPORT_BYTES}
               value={jsonText}
               onChange={(e) => {
                 setJsonText(e.target.value);

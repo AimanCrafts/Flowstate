@@ -1,38 +1,38 @@
 /**
  * Safe, sandboxed built-in workflow actions for FlowState.
- * Never executes arbitrary user code.
+ * Never executes arbitrary user code or prototype properties.
  */
 
-export const ACTION_META = {
-  format_title: {
+export const ACTION_META = Object.freeze({
+  format_title: Object.freeze({
     type: 'format_title',
     label: 'Format title',
     shortLabel: 'Format Title',
     description: 'Trims whitespace and transforms the title casing.',
-    defaultConfig: { mode: 'titlecase' },
-  },
-  create_task: {
+    defaultConfig: Object.freeze({ mode: 'titlecase' }),
+  }),
+  create_task: Object.freeze({
     type: 'create_task',
     label: 'Create task',
     shortLabel: 'Create Task',
-    description: 'Adds a new task item using {{title}} or {{body}}.',
-    defaultConfig: { taskName: '' },
-  },
-  notify: {
+    description: 'Adds a simulated task using {{title}} or {{body}}.',
+    defaultConfig: Object.freeze({ taskName: '' }),
+  }),
+  notify: Object.freeze({
     type: 'notify',
     label: 'Show notification',
     shortLabel: 'Notify',
-    description: 'Displays a simulated notification message.',
-    defaultConfig: { message: '' },
-  },
-  condition: {
+    description: 'Queues a simulated notification message.',
+    defaultConfig: Object.freeze({ message: '' }),
+  }),
+  condition: Object.freeze({
     type: 'condition',
     label: 'Condition',
     shortLabel: 'Condition',
-    description: 'Continues only if the selected field contains a value.',
-    defaultConfig: { field: 'title', contains: '' },
-  },
-};
+    description: 'Continues only if the chosen field contains a value.',
+    defaultConfig: Object.freeze({ field: 'title', contains: '' }),
+  }),
+});
 
 export const FORMAT_MODES = [
   { value: 'trim', label: 'Trim whitespace only' },
@@ -45,11 +45,12 @@ export const CONDITION_FIELDS = [
   { value: 'body', label: 'Body' },
 ];
 
-export const hasOwnAction = (actionType) =>
-  typeof actionType === 'string' && Object.hasOwn(ACTION_META, actionType);
+export function hasActionMeta(actionType) {
+  return typeof actionType === 'string' && Object.hasOwn(ACTION_META, actionType);
+}
 
 /**
- * Deep-clones the execution context so each step works on an isolated snapshot.
+ * Deep-clones the execution context so each step runs on an isolated snapshot.
  * @param {object} ctx
  * @returns {object}
  */
@@ -57,20 +58,23 @@ export function cloneContext(ctx) {
   return {
     title: typeof ctx?.title === 'string' ? ctx.title : '',
     body: typeof ctx?.body === 'string' ? ctx.body : '',
-    tasks: Array.isArray(ctx?.tasks) ? ctx.tasks.map((t) => ({ ...t })) : [],
+    tasks: Array.isArray(ctx?.tasks) ? ctx.tasks.map((t) => ({ name: t.name, done: Boolean(t.done) })) : [],
     notifications: Array.isArray(ctx?.notifications) ? [...ctx.notifications] : [],
   };
 }
 
 /**
- * Safely substitutes {{title}} and {{body}} placeholders as plain text.
+ * Safely substitutes {{title}} and {{body}} placeholders in a single pass as plain text.
+ * Substituted values are never re-scanned for additional placeholders.
  * @param {string} template
  * @param {object} ctx
  * @returns {string}
  */
 export function interpolateTemplate(template, ctx) {
   if (typeof template !== 'string') return '';
-  return template.replace(/\{\{\s*(title|body)\s*\}\}/g, (_match, field) => ctx[field] ?? '');
+  return template.replace(/\{\{\s*(title|body)\s*\}\}/g, (_, key) =>
+    key === 'title' ? (ctx?.title ?? '') : (ctx?.body ?? '')
+  );
 }
 
 function toTitleCase(text) {
@@ -79,7 +83,7 @@ function toTitleCase(text) {
   });
 }
 
-export const actions = {
+export const actions = Object.freeze({
   format_title(ctx, config) {
     const nextCtx = cloneContext(ctx);
     const trimmed = nextCtx.title.trim();
@@ -159,7 +163,8 @@ export const actions = {
     }
 
     const fieldValue = String(nextCtx[field] ?? '');
-    const matched = fieldValue.toLowerCase().includes(contains.trim().toLowerCase());
+    const needle = contains.trim().toLowerCase();
+    const matched = fieldValue.toLowerCase().includes(needle);
 
     if (!matched) {
       return {
@@ -175,4 +180,4 @@ export const actions = {
       message: `Condition passed: ${field} contains "${contains.trim()}".`,
     };
   },
-};
+});

@@ -1,6 +1,5 @@
 import { actions, cloneContext } from './actions.js';
-import { validateWorkflow } from './validate.js';
-import { MAX_INPUT_LENGTH } from '../limits.js';
+import { validateSampleInput, validateWorkflow } from './validate.js';
 
 function makeId(prefix = 'run') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -10,30 +9,25 @@ function makeId(prefix = 'run') {
 }
 
 /**
- * Executes a workflow against sample input without mutating the workflow or input.
- * Returns either { ok: false, errors } on validation failure, or { ok: true, run, finalContext }.
+ * Pure execution engine: validates workflow & input, then visits each step once in order
+ * on an isolated copy of the context.
  * @param {object} workflow
  * @param {{ title?: string, body?: string }} sampleInput
  */
 export function executeWorkflow(workflow, sampleInput = {}) {
-  const errors = validateWorkflow(workflow);
-  for (const field of ['title', 'body']) {
-    if (typeof sampleInput[field] === 'string' && sampleInput[field].length > MAX_INPUT_LENGTH) {
-      errors.push({
-        scope: 'input',
-        field,
-        message: `Sample ${field} must be ${MAX_INPUT_LENGTH.toLocaleString()} characters or fewer.`,
-      });
-    }
-  }
+  const errors = [
+    ...validateWorkflow(workflow),
+    ...validateSampleInput(workflow?.triggerType, sampleInput),
+  ];
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
 
   const initialInput = {
-    title: typeof sampleInput.title === 'string' ? sampleInput.title : '',
+    title: typeof sampleInput?.title === 'string' ? sampleInput.title : '',
     body:
-      workflow.triggerType === 'sample_record' && typeof sampleInput.body === 'string'
+      workflow.triggerType === 'sample_record' && typeof sampleInput?.body === 'string'
         ? sampleInput.body
         : '',
   };
@@ -62,11 +56,11 @@ export function executeWorkflow(workflow, sampleInput = {}) {
     const inputSnapshot = cloneContext(ctx);
 
     try {
-      const actionFn = Object.hasOwn(actions, step.actionType) ? actions[step.actionType] : null;
-      if (!actionFn) {
+      if (!Object.hasOwn(actions, step.actionType)) {
         throw new Error(`Unsupported action "${step.actionType}".`);
       }
 
+      const actionFn = actions[step.actionType];
       const result = actionFn(ctx, step.config);
       ctx = result.ctx;
 
