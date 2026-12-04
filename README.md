@@ -1,8 +1,11 @@
 # FlowState
 
+[![CI & Deploy](https://github.com/AimanCrafts/Flowstate/actions/workflows/ci.yml/badge.svg)](https://github.com/AimanCrafts/Flowstate/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
 A browser-based workflow builder. Connect a trigger to a few simple actions, run the workflow on sample input, and inspect every step and error.
 
-Glitch the Forkship hackathon, Problem 15: FlowState, The Workflow Builder.
+**[Try the Live Demo](https://aimancrafts.github.io/Flowstate/)** · Glitch the Forkship hackathon, Problem 15: FlowState, The Workflow Builder.
 
 ## Problem and solution
 
