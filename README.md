@@ -7,6 +7,10 @@ A browser-based workflow builder. Connect a trigger to a few simple actions, run
 
 **[Try the Live Demo](https://aimancrafts.github.io/Flowstate/)** · Glitch the Forkship hackathon, Problem 15: FlowState, The Workflow Builder.
 
+[![Watch the FlowState demo video](docs/screenshots/demo-preview.jpg)](https://aimancrafts.github.io/Flowstate/demo.mp4)
+
+_Click to watch the demo (1 min 13 s, captioned, no sound)._
+
 ## Problem and solution
 
 People repeat small digital tasks, such as cleaning up note titles or turning notes into reminders. Most automation tools need an account, API keys and setup before you can try anything.
@@ -111,7 +115,7 @@ src/
 tests/flowstate.test.js    Vitest suite
 e2e/app.spec.js            Playwright browser tests
 docs/screenshots/          README UI screenshots
-public/favicon.svg         App icon
+public/                    App icon and demo video
 .github/                   CI, deployment, CodeQL and Dependabot config
 vercel.json                Security headers, also the source of the built-in CSP
 SECURITY.md                How to report a vulnerability
