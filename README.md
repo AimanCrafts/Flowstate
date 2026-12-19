@@ -65,15 +65,15 @@ npm run dev
 
 Other scripts:
 
-| Command                | What it does                                                                              |
-| ---------------------- | ----------------------------------------------------------------------------------------- |
-| `npm test`             | Vitest: acceptance, security and state tests                                              |
-| `npm run test:browser` | Playwright tests of the production build (run `npm run build` first; needs Google Chrome) |
-| `npm run lint`         | ESLint                                                                                    |
-| `npm run format:check` | Prettier                                                                                  |
-| `npm run build`        | Production build in `dist/`                                                               |
-| `npm run preview`      | Serve the production build                                                                |
-| `npm run check`        | Lint, format check, tests and build                                                       |
+| Command                | What it does                                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm test`             | Vitest: acceptance, security and state tests                                                                                                     |
+| `npm run test:browser` | Playwright tests of the production build (run `npm run build` first; needs Google Chrome; CI also runs them in WebKit, the engine behind Safari) |
+| `npm run lint`         | ESLint                                                                                                                                           |
+| `npm run format:check` | Prettier                                                                                                                                         |
+| `npm run build`        | Production build in `dist/`                                                                                                                      |
+| `npm run preview`      | Serve the production build                                                                                                                       |
+| `npm run check`        | Lint, format check, tests and build                                                                                                              |
 
 ## Architecture
 
