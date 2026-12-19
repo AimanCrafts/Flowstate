@@ -1,3 +1,5 @@
+import { MAX_OUTPUT_LENGTH, formatCount } from '../utils/limits.js';
+
 export const ACTION_META = Object.freeze({
   format_title: Object.freeze({
     label: 'Format title',
@@ -76,6 +78,18 @@ function requireText(value, message) {
   return text;
 }
 
+// Repeated placeholders can expand a small template into megabytes of text, so the result is capped.
+function renderText(template, ctx, label) {
+  const text = fillPlaceholders(template, ctx).trim();
+  if (!text) throw new Error(`${label} is blank after filling in placeholders.`);
+  if (text.length > MAX_OUTPUT_LENGTH) {
+    throw new Error(
+      `${label} is over the ${formatCount(MAX_OUTPUT_LENGTH)}-character limit after filling in placeholders.`
+    );
+  }
+  return text;
+}
+
 export const actions = Object.freeze({
   format_title(ctx, config) {
     const next = cloneContext(ctx);
@@ -95,8 +109,7 @@ export const actions = Object.freeze({
   create_task(ctx, config) {
     const next = cloneContext(ctx);
     const template = requireText(config?.taskName, 'Task name is blank.');
-    const name = fillPlaceholders(template, next).trim();
-    if (!name) throw new Error('Task name is blank after filling in placeholders.');
+    const name = renderText(template, next, 'Task name');
 
     next.tasks.push({ name, done: false });
     return { ctx: next, stop: false, message: `Created task "${name}".` };
@@ -105,8 +118,7 @@ export const actions = Object.freeze({
   notify(ctx, config) {
     const next = cloneContext(ctx);
     const template = requireText(config?.message, 'Notification message is blank.');
-    const message = fillPlaceholders(template, next).trim();
-    if (!message) throw new Error('Notification message is blank after filling in placeholders.');
+    const message = renderText(template, next, 'Notification message');
 
     next.notifications.push(message);
     return { ctx: next, stop: false, message: `Showed notification "${message}".` };
