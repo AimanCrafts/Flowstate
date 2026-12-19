@@ -165,6 +165,12 @@ export default function App() {
   const deleteWorkflow = (workflowId) =>
     dispatch({ type: 'DELETE_WORKFLOW', workflowId, fallback: createBlankWorkflow() });
 
+  // Safari does not focus a clicked button, so do it here: closing the dialog restores this focus.
+  const openModal = (name) => (event) => {
+    event.currentTarget.focus();
+    setModal(name);
+  };
+
   const addStep = (actionType) => {
     const stepId = createId('step');
     dispatch({ type: 'ADD_STEP', actionType, stepId });
@@ -250,7 +256,7 @@ export default function App() {
           onNew={newWorkflow}
           onLoadTemplate={loadTemplate}
           onDelete={deleteWorkflow}
-          onImport={() => setModal('import')}
+          onImport={openModal('import')}
         />
         <Builder
           workflow={draft}
@@ -264,7 +270,7 @@ export default function App() {
           onRemoveStep={removeStep}
           onSave={() => dispatch({ type: 'SAVE_WORKFLOW' })}
           onDelete={() => deleteWorkflow(draft.id)}
-          onExport={() => setModal('export')}
+          onExport={openModal('export')}
         />
         <RunPanel
           workflow={draft}

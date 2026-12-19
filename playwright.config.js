@@ -9,11 +9,12 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
-  use: {
-    ...devices['Desktop Chrome'],
-    channel: 'chrome',
-    baseURL: `http://localhost:${PORT}/`,
-  },
+  use: { baseURL: `http://localhost:${PORT}/` },
+  projects: [
+    { name: 'chrome', use: { ...devices['Desktop Chrome'], channel: 'chrome' } },
+    // WebKit, the engine behind Safari, runs only in CI so that local runs need no browser download.
+    ...(process.env.CI ? [{ name: 'webkit', use: devices['Desktop Safari'] }] : []),
+  ],
   webServer: {
     command: `npm run preview -- --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}/`,

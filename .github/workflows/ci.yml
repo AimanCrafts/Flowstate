@@ -28,7 +28,8 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
-      # Uses the Chrome that is preinstalled on the runner.
+      # Chrome is preinstalled on the runner; WebKit (the engine behind Safari) is not.
+      - run: npx playwright install --with-deps webkit
       - run: npm run test:browser
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
