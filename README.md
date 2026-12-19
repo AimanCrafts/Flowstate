@@ -65,14 +65,15 @@ npm run dev
 
 Other scripts:
 
-| Command                | What it does                                 |
-| ---------------------- | -------------------------------------------- |
-| `npm test`             | Vitest: acceptance, security and state tests |
-| `npm run lint`         | ESLint                                       |
-| `npm run format:check` | Prettier                                     |
-| `npm run build`        | Production build in `dist/`                  |
-| `npm run preview`      | Serve the production build                   |
-| `npm run check`        | Lint, format check, tests and build          |
+| Command                | What it does                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `npm test`             | Vitest: acceptance, security and state tests                                              |
+| `npm run test:browser` | Playwright tests of the production build (run `npm run build` first; needs Google Chrome) |
+| `npm run lint`         | ESLint                                                                                    |
+| `npm run format:check` | Prettier                                                                                  |
+| `npm run build`        | Production build in `dist/`                                                               |
+| `npm run preview`      | Serve the production build                                                                |
+| `npm run check`        | Lint, format check, tests and build                                                       |
 
 ## Architecture
 
@@ -86,7 +87,7 @@ There is no backend. State lives in a single `useReducer`.
 | Build          | Vite 8                       |
 | Validation     | Hand-written                 |
 | Storage        | `localStorage`               |
-| Testing        | Vitest                       |
+| Testing        | Vitest, Playwright           |
 | Code quality   | ESLint, Prettier             |
 | CI and hosting | GitHub Actions, GitHub Pages |
 
@@ -108,6 +109,7 @@ src/
     ids.js                 Unique ID generator
     limits.js              Workflow, step, input length, and import caps
 tests/flowstate.test.js    Vitest suite
+e2e/app.spec.js            Playwright browser tests
 docs/screenshots/          README UI screenshots
 public/favicon.svg         App icon
 .github/                   CI, deployment, CodeQL and Dependabot config
@@ -138,7 +140,7 @@ Context  { title, body, tasks: [], notifications: [] }
 - **Content-Security-Policy:** production builds carry a policy in a `<meta>` tag that allows scripts, styles and connections only from the app's own origin, and the page sends no referrer. This covers the GitHub Pages demo, which cannot set custom headers.
 - **Headers (Vercel only):** `vercel.json` sets the same policy as a header, plus `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. These extras do not apply to the GitHub Pages demo, so another site can embed it in a frame.
 - **Shared origin:** every GitHub Pages project of one account shares an origin, and so its `localStorage`.
-- **CI:** `npm audit` (fails on high severity or above), lint, format check, tests and build run on pushes and pull requests to `main`. Pushes to `main` then deploy to GitHub Pages. Only the deploy job has permission to publish, and actions are pinned to commit hashes.
+- **CI:** `npm audit` (fails on high severity or above), lint, format check, tests, build and browser tests run on pushes and pull requests to `main`. Pushes to `main` then deploy to GitHub Pages. Only the deploy job has permission to publish, and actions are pinned to commit hashes.
 - **Monitoring:** CodeQL scans the code, and Dependabot proposes dependency updates.
 
 To report a vulnerability, see [SECURITY.md](./SECURITY.md).
