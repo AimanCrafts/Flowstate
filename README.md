@@ -81,7 +81,7 @@ There is no backend. State lives in a single `useReducer`.
 | Area           | Technology                   |
 | -------------- | ---------------------------- |
 | Language       | JavaScript (ES modules)      |
-| UI             | React 18, Lucide icons       |
+| UI             | React 19, Lucide icons       |
 | Styling        | Tailwind CSS 4               |
 | Build          | Vite 8                       |
 | Validation     | Hand-written                 |
