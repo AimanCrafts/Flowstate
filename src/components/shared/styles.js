@@ -14,7 +14,7 @@ export const BUTTON = Object.freeze({
   primary: `${BUTTON_BASE} bg-indigo-600 px-3 py-2 text-white hover:bg-indigo-700`,
   secondary: `${BUTTON_BASE} border border-slate-300 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50`,
   danger: `${BUTTON_BASE} border border-rose-200 bg-white px-3 py-2 text-rose-700 hover:bg-rose-50`,
-  run: `${BUTTON_BASE} w-full bg-emerald-600 px-4 py-2.5 text-sm text-white hover:bg-emerald-700`,
+  run: `${BUTTON_BASE} w-full bg-emerald-700 px-4 py-2.5 text-sm text-white hover:bg-emerald-800`,
 });
 
 export function inputClass(invalid, extra = '') {

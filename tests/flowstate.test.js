@@ -9,6 +9,7 @@ import { findInvalidPlaceholders, validateWorkflow } from '../src/engine/validat
 import {
   MAX_IMPORT_BYTES,
   MAX_INPUT_LENGTH,
+  MAX_OUTPUT_LENGTH,
   MAX_STEPS,
   MAX_WORKFLOWS,
 } from '../src/utils/limits.js';
@@ -199,6 +200,27 @@ describe('Security and limits (proposal section 15)', () => {
       { title: 'has {{body}} inside', body: 'real body' }
     );
     expect(result.finalContext.notifications).toEqual(['T=has {{body}} inside B=real body']);
+  });
+
+  it('caps text that repeated placeholders expand, and skips the later steps', () => {
+    const title = 'a'.repeat(MAX_INPUT_LENGTH);
+    const run = (count) =>
+      executeWorkflow(
+        workflowWith([
+          { actionType: 'create_task', config: { taskName: '{{title}}'.repeat(count) } },
+          { actionType: 'notify', config: { message: 'done' } },
+        ]),
+        { title }
+      );
+
+    const atLimit = run(MAX_OUTPUT_LENGTH / MAX_INPUT_LENGTH);
+    expect(atLimit.run.status).toBe('success');
+    expect(atLimit.finalContext.tasks[0].name).toHaveLength(MAX_OUTPUT_LENGTH);
+
+    const overLimit = run(MAX_OUTPUT_LENGTH / MAX_INPUT_LENGTH + 1);
+    expect(overLimit.run.logs.map((log) => log.status)).toEqual(['failed', 'skipped']);
+    expect(overLimit.run.logs[0].message).toMatch(/Task name is over the 10,000-character limit/);
+    expect(overLimit.finalContext.tasks).toEqual([]);
   });
 
   it('only allows the {{title}} and {{body}} placeholders', () => {
