@@ -32,4 +32,9 @@ function cspMetaTag() {
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), cspMetaTag()],
+  test: {
+    include: ['tests/**/*.test.js'],
+    // The default pool fails on Windows when the terminal's path has a lower-case drive letter.
+    pool: 'vmThreads',
+  },
 });

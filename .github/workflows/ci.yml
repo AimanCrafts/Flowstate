@@ -28,6 +28,8 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+      # Uses the Chrome that is preinstalled on the runner.
+      - run: npm run test:browser
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
