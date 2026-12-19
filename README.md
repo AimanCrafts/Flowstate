@@ -78,16 +78,16 @@ Other scripts:
 
 There is no backend. State lives in a single `useReducer`.
 
-| Area | Technology |
-| --- | --- |
-| Language | JavaScript (ES modules) |
-| UI | React 18, Lucide icons |
-| Styling | Tailwind CSS 4 |
-| Build | Vite 8 |
-| Validation | Hand-written |
-| Storage | `localStorage` |
-| Testing | Vitest (31 tests) |
-| Code quality | ESLint, Prettier |
+| Area           | Technology                   |
+| -------------- | ---------------------------- |
+| Language       | JavaScript (ES modules)      |
+| UI             | React 18, Lucide icons       |
+| Styling        | Tailwind CSS 4               |
+| Build          | Vite 8                       |
+| Validation     | Hand-written                 |
+| Storage        | `localStorage`               |
+| Testing        | Vitest                       |
+| Code quality   | ESLint, Prettier             |
 | CI and hosting | GitHub Actions, GitHub Pages |
 
 ```text
@@ -107,11 +107,12 @@ src/
   utils/
     ids.js                 Unique ID generator
     limits.js              Workflow, step, input length, and import caps
-tests/flowstate.test.js    Vitest suite (31 tests)
+tests/flowstate.test.js    Vitest suite
 docs/screenshots/          README UI screenshots
 public/favicon.svg         App icon
-.github/workflows/ci.yml   Checks and GitHub Pages deployment
-vercel.json                Security headers
+.github/                   CI, deployment, CodeQL and Dependabot config
+vercel.json                Security headers, also the source of the built-in CSP
+SECURITY.md                How to report a vulnerability
 ```
 
 The engine, validation and reducer are plain functions with no DOM access, so they are tested directly. `localStorage` is written by one effect in `App.jsx`, and saved workflows are written only when the saved list changes (Save, Delete, Undo, Import), never on keystrokes.
@@ -131,11 +132,16 @@ Context  { title, body, tasks: [], notifications: [] }
 - **No code execution.** Actions come from a fixed list and are looked up with an own-property check. There is no `eval`, `new Function` or user-supplied code.
 - **No HTML injection.** All user text is rendered as React text; `dangerouslySetInnerHTML` is never used.
 - **Untrusted data is checked.** Imported and stored JSON is validated for shape and types, and only known fields are copied.
-- **Limits:** 50 saved workflows, 20 steps per workflow, 5,000 characters per text field or input, and 100 KB per import. Going over a limit shows a message.
+- **Limits:** 50 saved workflows, 20 steps per workflow, 5,000 characters per text field or input, 10,000 characters per generated task or notification, and 100 KB per import. Going over a limit shows a message.
 - **Placeholders:** only `{{title}}` and `{{body}}` are replaced, in a single pass.
 - **No credentials or tracking.** No API keys, analytics or network requests. `localStorage` is not encrypted, and the app tells users not to enter passwords or personal data.
-- **Headers (Vercel only):** `vercel.json` sets a Content-Security-Policy, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. GitHub Pages does not read this file, so these headers are not configured for the live demo above.
-- **CI:** `npm audit` (fails on high severity or above), lint, format check, tests and build run on pushes and pull requests to `main`. Pushes to `main` then deploy to GitHub Pages.
+- **Content-Security-Policy:** production builds carry a policy in a `<meta>` tag that allows scripts, styles and connections only from the app's own origin, and the page sends no referrer. This covers the GitHub Pages demo, which cannot set custom headers.
+- **Headers (Vercel only):** `vercel.json` sets the same policy as a header, plus `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. These extras do not apply to the GitHub Pages demo, so another site can embed it in a frame.
+- **Shared origin:** every GitHub Pages project of one account shares an origin, and so its `localStorage`.
+- **CI:** `npm audit` (fails on high severity or above), lint, format check, tests and build run on pushes and pull requests to `main`. Pushes to `main` then deploy to GitHub Pages. Only the deploy job has permission to publish, and actions are pinned to commit hashes.
+- **Monitoring:** CodeQL scans the code, and Dependabot proposes dependency updates.
+
+To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
 ## AI tools used
 
